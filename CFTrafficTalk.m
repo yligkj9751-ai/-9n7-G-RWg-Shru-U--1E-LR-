@@ -1206,7 +1206,6 @@ static void late_probe(void *self)
     double now = [NSDate date].timeIntervalSince1970;
     if (now - last < 0.03) return;
     last = now;
-    if (g_tp_on) tp_apply();
     if (g_aa_on) aa_apply();
 }
 
@@ -1597,6 +1596,32 @@ static UIViewController *g_hostVC = nil;
 - (void)dragPanel:(UIPanGestureRecognizer *)p;
 - (void)dragBubble:(UIPanGestureRecognizer *)p;
 - (void)rebuildConfigList;
+
+- (void)addRaindrops
+{
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *ren = [[UIGraphicsImageRenderer alloc] initWithSize:_panel.bounds.size format:fmt];
+    UIImage *img = [ren imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        for (int i = 0; i < 90; i++) {
+            CGFloat x = (CGFloat)(arc4random_uniform(10000)) / 10000.0f * self->_panel.bounds.size.width;
+            CGFloat y = (CGFloat)(arc4random_uniform(10000)) / 10000.0f * self->_panel.bounds.size.height;
+            CGFloat r = 1.5f + (CGFloat)(arc4random_uniform(40)) / 10.0f;
+            CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.05 + 0.06 * r / 5.5f].CGColor);
+            CGContextFillEllipseInRect(c, CGRectMake(x - r, y - r, r * 2, r * 2));
+            CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.10].CGColor);
+            CGContextFillEllipseInRect(c, CGRectMake(x - r * 0.35f, y - r * 0.55f, r * 0.5f, r * 0.5f));
+        }
+    }];
+    UIImageView *drops = [[UIImageView alloc] initWithImage:img];
+    drops.frame = _panel.bounds;
+    drops.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    drops.userInteractionEnabled = NO;
+    drops.alpha = 0.55;
+    [_panel insertSubview:drops atIndex:1];
+}
+
 - (void)loadBubbleImage;
 - (void)startGyro;
 - (void)startIntro;
@@ -1959,49 +1984,19 @@ static UIViewController *g_hostVC = nil;
     _miscScroll.backgroundColor = [UIColor clearColor];
     [_pageMisc addSubview:_miscScroll];
 
-    _tpSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 2, 51, 31)];
-    _tpSw.on = NO;
-    _tpSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
-    [_tpSw addTarget:self action:@selector(onTpToggle:) forControlEvents:UIControlEventValueChanged];
-    [_miscScroll addSubview:_tpSw];
-    UILabel *tl1 = [[UILabel alloc] initWithFrame:CGRectMake(56, 8, 110, 18)];
-    tl1.text = @"3rd person";
-    tl1.textColor = [UIColor colorWithWhite:0.72 alpha:1];
-    tl1.font = [UIFont systemFontOfSize:10];
-    [_miscScroll addSubview:tl1];
-
-    _aaSw = [[UISwitch alloc] initWithFrame:CGRectMake(cw - 51, 2, 51, 31)];
+    _aaSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 2, 51, 31)];
     _aaSw.on = NO;
     _aaSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
     [_aaSw addTarget:self action:@selector(onAaToggle:) forControlEvents:UIControlEventValueChanged];
     [_miscScroll addSubview:_aaSw];
-    UILabel *tl2 = [[UILabel alloc] initWithFrame:CGRectMake(cw - 118, 8, 64, 18)];
+    UILabel *tl2 = [[UILabel alloc] initWithFrame:CGRectMake(56, 8, 140, 18)];
     tl2.text = @"Anti-Aim";
-    tl2.textAlignment = NSTextAlignmentRight;
     tl2.textColor = [UIColor colorWithWhite:0.72 alpha:1];
     tl2.font = [UIFont systemFontOfSize:10];
     [_miscScroll addSubview:tl2];
 
-    // ---- 第三人称距离 ----
-    _tpBox = [[UIView alloc] initWithFrame:CGRectMake(0, 40, cw, 32)];
-    _tpBox.hidden = YES;
-    [_miscScroll addSubview:_tpBox];
-
-    _slDist = [[UISlider alloc] initWithFrame:CGRectMake(0, 4, cw - 84, 24)];
-    _slDist.minimumValue = 0; _slDist.maximumValue = 1;
-    _slDist.value = (g_tp_dist - 1.0f) / 5.0f;
-    _slDist.tag = 5;
-    [_slDist addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
-    [_tpBox addSubview:_slDist];
-
-    _lbDist = [[UILabel alloc] initWithFrame:CGRectMake(cw - 78, 8, 78, 16)];
-    _lbDist.textColor = [UIColor colorWithWhite:0.6 alpha:1];
-    _lbDist.font = [UIFont systemFontOfSize:9];
-    [_lbDist setText:[NSString stringWithFormat:@"%.1f m", g_tp_dist]];
-    [_tpBox addSubview:_lbDist];
-
     // ---- PITCH 区 ----
-    _pitchBox = [[UIView alloc] initWithFrame:CGRectMake(0, 78, cw, 104)];
+    _pitchBox = [[UIView alloc] initWithFrame:CGRectMake(0, 44, cw, 104)];
     _pitchBox.hidden = YES;
     [_miscScroll addSubview:_pitchBox];
 
@@ -2050,7 +2045,7 @@ static UIViewController *g_hostVC = nil;
     [_pitchBox addSubview:_slRand];
 
     // ---- YAW 区 ----
-    _yawBox = [[UIView alloc] initWithFrame:CGRectMake(0, 186, cw, 140)];
+    _yawBox = [[UIView alloc] initWithFrame:CGRectMake(0, 152, cw, 140)];
     _yawBox.hidden = YES;
     [_miscScroll addSubview:_yawBox];
 
@@ -2100,7 +2095,7 @@ static UIViewController *g_hostVC = nil;
     [_slSpin addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
     [_yawBox addSubview:_slSpin];
 
-    UILabel *hint2 = [[UILabel alloc] initWithFrame:CGRectMake(0, 334, cw, 56)];
+    UILabel *hint2 = [[UILabel alloc] initWithFrame:CGRectMake(0, 300, cw, 56)];
     hint2.numberOfLines = 4;
     hint2.textColor = [UIColor colorWithWhite:0.4 alpha:1];
     hint2.font = [UIFont systemFontOfSize:9];
@@ -2200,7 +2195,6 @@ static UIViewController *g_hostVC = nil;
 
 - (void)combatTick
 {
-    if (g_tp_on) tp_apply();
     if (g_aa_on) aa_apply();
 }
 
@@ -2248,7 +2242,6 @@ static UIViewController *g_hostVC = nil;
         case 2: g_jit_base     = -180.0f + 360.0f * (float)x; break;
         case 3: g_jit_speed    = 720.0f * (float)x; break;
         case 4: g_spin_speed   = 1080.0f * (float)x; break;
-        case 5: g_tp_dist      = 1.0f + 5.0f * (float)x; break;
     }
     [self refreshMisc];
 }
@@ -2278,12 +2271,10 @@ static UIViewController *g_hostVC = nil;
     _slSpin.enabled    = (g_yaw_mode == 3);
 
     // 分区随开关显隐
-    _tpBox.hidden    = !_tpSw.on;
     _pitchBox.hidden = !_aaSw.on;
     _yawBox.hidden   = !_aaSw.on;
 
     _lbMisc.text = [NSString stringWithFormat:@"%.0f°", g_pitch_custom];
-    _lbDist.text = [NSString stringWithFormat:@"%.1f m", g_tp_dist];
 }
 
 - (void)loadBubbleImage
@@ -2963,7 +2954,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v5 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v6 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
