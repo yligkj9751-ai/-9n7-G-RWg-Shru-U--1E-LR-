@@ -628,7 +628,103 @@ static int esp_compute(float screenW, float screenH)
 static int   g_tp_on  = 0;
 static float g_tp_dist = 3.0f;
 static void tp_apply(void);
+static void *method_native(void *mi);
+static int install_trampoline(void *target, void *wrapper, void **outTramp);
 
+
+
+// ============================================================
+// 无扩散 (NS) + DoubleTap (DT)
+// ============================================================
+static void *cArmsCtl = NULL;
+static void *cNetArms = NULL;
+static void *g_armsInst = NULL;
+static int   g_ns_on = 0, g_dt_on = 0;
+static int   g_ns_count = 0;
+static double g_dt_last = 0;
+static double g_dt_readyAt = 0;
+static void *g_dtTramp = NULL;
+static int   g_dtHookOk = 0, g_dtTried = 0;
+
+static void *cls_any(NSString *name)
+{
+    void *k = cls(@"", name);
+    if (!k) k = cls(@"ScarletWork.Game", name);
+    if (!k) k = cls(@"ScarletWork.Game.Net", name);
+    return k;
+}
+
+static void *ensure_arms(void)
+{
+    if (g_armsInst) return g_armsInst;
+    if (!cArmsCtl) cArmsCtl = cls_any(@"ArmsController");
+    if (!cArmsCtl) return NULL;
+    void *arr = find_objects_of_type(cArmsCtl);
+    if (arr && p_array_len && p_array_len(arr) > 0)
+        g_armsInst = ((void **)((uint8_t *)arr + 0x20))[0];
+    if (g_armsInst) tt_log(@"arms=%p", g_armsInst);
+    return g_armsInst;
+}
+
+static void no_spread_apply(void)
+{
+    if (!g_ns_on) return;
+    void *a = ensure_arms();
+    if (!a || !p_field_find || !p_field_set) return;
+    static const char *names[] = {
+        "MOVEMENT_ACCURACY_FLOOR", "MOVEMENT_ACCURACY_CEILING",
+        "MAX_FALLING_PENALTY", "MIN_AIR_SPEED_FRACTION", "ACCURACY_MODIFIER"
+    };
+    for (int i = 0; i < 5; i++) {
+        void *f = p_field_find(cArmsCtl, names[i]);
+        if (!f) continue;
+        float z = 0.0f;
+        p_field_set(a, f, &z);
+    }
+}
+
+static void dt_second_shot(void *self, void *a1, void *a2, void *a3)
+{
+    if (g_dtTramp) ((void (*)(void *, void *, void *, void *))g_dtTramp)(self, a1, a2, a3);
+}
+
+static void dt_shoot_probe(void *self, void *a1, void *a2, void *a3)
+{
+    if (g_dtTramp) ((void (*)(void *, void *, void *, void *))g_dtTramp)(self, a1, a2, a3);
+
+    if (g_ns_on) g_ns_count++;
+
+    if (g_dt_on) {
+        double now = [NSDate date].timeIntervalSince1970;
+        if (now >= g_dt_readyAt && (now - g_dt_last) > 0.30) {
+            g_dt_last = now;
+            g_dt_readyAt = now + 2.0;      // 两秒充能
+            if (g_dtTramp) {
+                double d = now;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if (g_dt_on) dt_second_shot(self, a1, a2, a3);
+                    g_dt_last = d;
+                });
+            }
+        }
+    }
+}
+
+static void try_dt_hook(void)
+{
+    if (g_dtHookOk || g_dtTried >= 30) return;
+    g_dtTried++;
+    if (!cNetArms) cNetArms = cls(@"ScarletWork.Game.Net", @"NetArms");
+    if (!cNetArms) return;
+    void *mi = p_method_find(cNetArms, "Shoot", 3);
+    if (!mi) { if (g_dtTried == 1) tt_log(@"dt: 无 NetArms.Shoot(3)"); return; }
+    void *fp = method_native(mi);
+    if (!fp) { if (g_dtTried == 5) tt_log(@"dt: Shoot native=0"); return; }
+    int rc = install_trampoline(fp, (void *)dt_shoot_probe, &g_dtTramp);
+    tt_log(@"dt: Shoot target=%p rc=%d", fp, rc);
+    if (rc == 0) g_dtHookOk = 1;
+}
 
 static void aa_apply(void);
 
@@ -1561,6 +1657,11 @@ static UIViewController *g_hostVC = nil;
     UIButton     *_actBtn;
     UIView       *_gate;
     UILabel      *_gateLabel;
+    UISwitch     *_nsSw;
+    UISwitch     *_dtSw;
+    UILabel      *_nsInd;
+    UILabel      *_dtInd;
+    CAShapeLayer *_dtRing;
     NSMutableArray *_pitchBtns;
     NSMutableArray *_yawBtns;
     UISlider     *_slPitch;
@@ -1601,6 +1702,9 @@ static UIViewController *g_hostVC = nil;
 - (void)checkLicense;
 - (void)onActivate;
 - (void)onPaste;
+- (void)onNsToggle:(UISwitch *)s;
+- (void)onDtToggle:(UISwitch *)s;
+- (void)updateIndicators;
 - (void)unlockUI:(BOOL)on;
 - (void)pushHWID:(NSString *)key;
 - (void)verifyKey:(NSString *)key;
@@ -1687,6 +1791,38 @@ static UIViewController *g_hostVC = nil;
     UIPanGestureRecognizer *bpan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragBubble:)];
     [_bubble addGestureRecognizer:bpan];
     [self addSubview:_bubble];
+
+    // 右侧指示器：NS 计数 + DT 充能环
+    UIView *ind = [[UIView alloc] initWithFrame:CGRectMake(B.size.width - 54, B.size.height * 0.34, 46, 104)];
+    ind.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.55];
+    ind.layer.cornerRadius = 8;
+    ind.layer.borderWidth = 1;
+    ind.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.12].CGColor;
+    ind.userInteractionEnabled = NO;
+    [self addSubview:ind];
+
+    _nsInd = [[UILabel alloc] initWithFrame:CGRectMake(2, 8, 42, 14)];
+    _nsInd.text = @"NS (0)";
+    _nsInd.textAlignment = NSTextAlignmentCenter;
+    _nsInd.textColor = [UIColor colorWithWhite:0.9 alpha:1];
+    _nsInd.font = [UIFont boldSystemFontOfSize:9];
+    [ind addSubview:_nsInd];
+
+    _dtInd = [[UILabel alloc] initWithFrame:CGRectMake(2, 24, 42, 14)];
+    _dtInd.text = @"DT";
+    _dtInd.textAlignment = NSTextAlignmentCenter;
+    _dtInd.textColor = [UIColor colorWithWhite:0.9 alpha:1];
+    _dtInd.font = [UIFont boldSystemFontOfSize:9];
+    [ind addSubview:_dtInd];
+
+    _dtRing = [CAShapeLayer layer];
+    _dtRing.frame = CGRectMake(9, 46, 28, 28);
+    _dtRing.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 28, 28)].CGPath;
+    _dtRing.strokeColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1].CGColor;
+    _dtRing.fillColor = [UIColor clearColor].CGColor;
+    _dtRing.lineWidth = 3.0;
+    _dtRing.strokeEnd = 0.0;
+    [ind.layer addSublayer:_dtRing];
     _bubble.hidden = YES;
 
     // ---- 主面板 ----
@@ -2084,14 +2220,42 @@ static UIViewController *g_hostVC = nil;
     [_slSpin addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
     [_yawBox addSubview:_slSpin];
 
-    UILabel *hint2 = [[UILabel alloc] initWithFrame:CGRectMake(0, 300, cw, 56)];
+    UILabel *tools = [[UILabel alloc] initWithFrame:CGRectMake(0, 300, 60, 14)];
+    tools.text = @"TOOLS";
+    tools.textColor = [UIColor colorWithWhite:0.42 alpha:1];
+    tools.font = [UIFont boldSystemFontOfSize:9];
+    [_miscScroll addSubview:tools];
+
+    _nsSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 318, 51, 31)];
+    _nsSw.on = NO;
+    _nsSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
+    [_nsSw addTarget:self action:@selector(onNsToggle:) forControlEvents:UIControlEventValueChanged];
+    [_miscScroll addSubview:_nsSw];
+    UILabel *nsl = [[UILabel alloc] initWithFrame:CGRectMake(56, 324, 120, 18)];
+    nsl.text = @"无扩散 (NS)";
+    nsl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    nsl.font = [UIFont systemFontOfSize:10];
+    [_miscScroll addSubview:nsl];
+
+    _dtSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 356, 51, 31)];
+    _dtSw.on = NO;
+    _dtSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
+    [_dtSw addTarget:self action:@selector(onDtToggle:) forControlEvents:UIControlEventValueChanged];
+    [_miscScroll addSubview:_dtSw];
+    UILabel *dtl = [[UILabel alloc] initWithFrame:CGRectMake(56, 362, 120, 18)];
+    dtl.text = @"Double Tap (DT)";
+    dtl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    dtl.font = [UIFont systemFontOfSize:10];
+    [_miscScroll addSubview:dtl];
+
+    UILabel *hint2 = [[UILabel alloc] initWithFrame:CGRectMake(0, 400, cw, 56)];
     hint2.numberOfLines = 4;
     hint2.textColor = [UIColor colorWithWhite:0.4 alpha:1];
     hint2.font = [UIFont systemFontOfSize:9];
     hint2.text = @"PITCH 只动头骨，YAW 只动模型根。\n上下滑动查看更多，开关关闭时对应分区自动隐藏。";
     [_miscScroll addSubview:hint2];
 
-    _miscScroll.contentSize = CGSizeMake(cw, 396);
+    _miscScroll.contentSize = CGSizeMake(cw, 470);
 
     // --- 装饰占位页 ---
     _pageEmpty = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cw, bodyH - 12)];
@@ -2185,6 +2349,8 @@ static UIViewController *g_hostVC = nil;
 - (void)combatTick
 {
     if (g_aa_on) aa_apply();
+    if (g_ns_on) no_spread_apply();
+    [self updateIndicators];
 }
 
 - (void)onTpToggle:(UISwitch *)s
@@ -2635,6 +2801,33 @@ static UIViewController *g_hostVC = nil;
     tt_log(@"ui unlock=%d", on);
 }
 
+- (void)onNsToggle:(UISwitch *)sw
+{
+    g_ns_on = sw.on ? 1 : 0;
+    tt_log(@"ns=%d", g_ns_on);
+    if (g_ns_on) no_spread_apply();
+}
+
+- (void)onDtToggle:(UISwitch *)sw
+{
+    g_dt_on = sw.on ? 1 : 0;
+    tt_log(@"dt=%d", g_dt_on);
+    if (g_dt_on) try_dt_hook();
+}
+
+- (void)updateIndicators
+{
+    if (_nsInd) _nsInd.text = [NSString stringWithFormat:@"NS (%d)", g_ns_count];
+    if (_dtRing) {
+        double now = [NSDate date].timeIntervalSince1970;
+        double remain = g_dt_readyAt - now;
+        if (remain < 0) remain = 0;
+        CGFloat p = (CGFloat)(1.0 - remain / 2.0);
+        if (p < 0) p = 0; if (p > 1) p = 1;
+        _dtRing.strokeEnd = g_dt_on ? p : 0;
+    }
+}
+
 - (void)rebuildConfigList
 {
     for (UIView *v in [_cfgScroll.subviews copy]) [v removeFromSuperview];
@@ -2991,7 +3184,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v10 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v11 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
