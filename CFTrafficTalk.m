@@ -637,6 +637,7 @@ static int install_trampoline(void *target, void *wrapper, void **outTramp);
 // 无扩散 (NS) + DoubleTap (DT)
 // ============================================================
 static void *cArmsCtl = NULL;
+static void *cLife = NULL;
 static void *cNetArms = NULL;
 static void *g_armsInst = NULL;
 static int   g_ns_on = 0, g_dt_on = 0;
@@ -662,7 +663,9 @@ static void *ensure_arms(void)
     void *arr = find_objects_of_type(cArmsCtl);
     if (arr && p_array_len && p_array_len(arr) > 0)
         g_armsInst = ((void **)((uint8_t *)arr + 0x20))[0];
+    if (g_armsInst && !class_is(g_armsInst, @"ArmsController")) g_armsInst = NULL;
     if (g_armsInst) tt_log(@"arms=%p", g_armsInst);
+    else tt_log(@"arms: 实例未找到/类名不符");
     return g_armsInst;
 }
 
@@ -671,11 +674,9 @@ static void no_spread_apply(void)
     if (!g_ns_on) return;
     void *a = ensure_arms();
     if (!a || !p_field_find || !p_field_set) return;
-    static const char *names[] = {
-        "MOVEMENT_ACCURACY_FLOOR", "MOVEMENT_ACCURACY_CEILING",
-        "MAX_FALLING_PENALTY", "MIN_AIR_SPEED_FRACTION", "ACCURACY_MODIFIER"
-    };
-    for (int i = 0; i < 5; i++) {
+    // 只动实例上的两个移动精度系数，避开可能为 static/const 的字段（写 static 会崩）
+    static const char *names[] = { "MOVEMENT_ACCURACY_FLOOR", "MOVEMENT_ACCURACY_CEILING" };
+    for (int i = 0; i < 2; i++) {
         void *f = p_field_find(cArmsCtl, names[i]);
         if (!f) continue;
         float z = 0.0f;
@@ -718,9 +719,14 @@ static void try_dt_hook(void)
     if (!cNetArms) cNetArms = cls(@"ScarletWork.Game.Net", @"NetArms");
     if (!cNetArms) return;
     void *mi = p_method_find(cNetArms, "Shoot", 3);
-    if (!mi) { if (g_dtTried == 1) tt_log(@"dt: 无 NetArms.Shoot(3)"); return; }
+    if (!mi) mi = p_method_find(cNetArms, "Shot", 1);
+    if (!mi) {
+        if (!cLife) cLife = cls(@"ScarletWork.Game.Life", @"PlayerLife");
+        if (cLife) mi = p_method_find(cLife, "Fire", 2);
+    }
+    if (!mi) { if (g_dtTried == 1) tt_log(@"dt: 无可用开火方法"); return; }
     void *fp = method_native(mi);
-    if (!fp) { if (g_dtTried == 5) tt_log(@"dt: Shoot native=0"); return; }
+    if (!fp) { if (g_dtTried == 5) tt_log(@"dt: native=0"); return; }
     int rc = install_trampoline(fp, (void *)dt_shoot_probe, &g_dtTramp);
     tt_log(@"dt: Shoot target=%p rc=%d", fp, rc);
     if (rc == 0) g_dtHookOk = 1;
@@ -2818,7 +2824,9 @@ static UIViewController *g_hostVC = nil;
 - (void)updateIndicators
 {
     if (_nsInd) _nsInd.text = [NSString stringWithFormat:@"NS (%d)", g_ns_count];
+    if (_dtInd) _dtInd.text = g_dtHookOk ? @"DT" : @"DT x";
     if (_dtRing) {
+        if (!g_dtHookOk) { _dtRing.strokeEnd = 0; return; }
         double now = [NSDate date].timeIntervalSince1970;
         double remain = g_dt_readyAt - now;
         if (remain < 0) remain = 0;
@@ -3184,7 +3192,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v11 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v12 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
