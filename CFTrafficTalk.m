@@ -1597,31 +1597,7 @@ static UIViewController *g_hostVC = nil;
 - (void)dragBubble:(UIPanGestureRecognizer *)p;
 - (void)rebuildConfigList;
 
-- (void)addRaindrops
-{
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *ren = [[UIGraphicsImageRenderer alloc] initWithSize:_panel.bounds.size format:fmt];
-    UIImage *img = [ren imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef c = ctx.CGContext;
-        for (int i = 0; i < 90; i++) {
-            CGFloat x = (CGFloat)(arc4random_uniform(10000)) / 10000.0f * self->_panel.bounds.size.width;
-            CGFloat y = (CGFloat)(arc4random_uniform(10000)) / 10000.0f * self->_panel.bounds.size.height;
-            CGFloat r = 1.5f + (CGFloat)(arc4random_uniform(40)) / 10.0f;
-            CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.05 + 0.06 * r / 5.5f].CGColor);
-            CGContextFillEllipseInRect(c, CGRectMake(x - r, y - r, r * 2, r * 2));
-            CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.10].CGColor);
-            CGContextFillEllipseInRect(c, CGRectMake(x - r * 0.35f, y - r * 0.55f, r * 0.5f, r * 0.5f));
-        }
-    }];
-    UIImageView *drops = [[UIImageView alloc] initWithImage:img];
-    drops.frame = _panel.bounds;
-    drops.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    drops.userInteractionEnabled = NO;
-    drops.alpha = 0.55;
-    [_panel insertSubview:drops atIndex:1];
-}
-
+- (void)addRaindrops;
 - (void)loadBubbleImage;
 - (void)startGyro;
 - (void)startIntro;
@@ -2275,6 +2251,31 @@ static UIViewController *g_hostVC = nil;
     _yawBox.hidden   = !_aaSw.on;
 
     _lbMisc.text = [NSString stringWithFormat:@"%.0f°", g_pitch_custom];
+}
+
+- (void)addRaindrops
+{
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *ren = [[UIGraphicsImageRenderer alloc] initWithSize:_panel.bounds.size format:fmt];
+    UIImage *img = [ren imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        for (int i = 0; i < 90; i++) {
+            CGFloat x = (CGFloat)(arc4random_uniform(10000)) / 10000.0f * self->_panel.bounds.size.width;
+            CGFloat y = (CGFloat)(arc4random_uniform(10000)) / 10000.0f * self->_panel.bounds.size.height;
+            CGFloat r = 1.5f + (CGFloat)(arc4random_uniform(40)) / 10.0f;
+            CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.05 + 0.06 * r / 5.5f].CGColor);
+            CGContextFillEllipseInRect(c, CGRectMake(x - r, y - r, r * 2, r * 2));
+            CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.10].CGColor);
+            CGContextFillEllipseInRect(c, CGRectMake(x - r * 0.35f, y - r * 0.55f, r * 0.5f, r * 0.5f));
+        }
+    }];
+    UIImageView *drops = [[UIImageView alloc] initWithImage:img];
+    drops.frame = _panel.bounds;
+    drops.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    drops.userInteractionEnabled = NO;
+    drops.alpha = 0.55;
+    [_panel insertSubview:drops atIndex:1];
 }
 
 - (void)loadBubbleImage
