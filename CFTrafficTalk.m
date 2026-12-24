@@ -690,6 +690,15 @@ static void dt_shoot_probe(void *self, void *a1, void *a2, void *a3)
 
     if (g_ns_on) g_ns_count++;
 
+    if (g_rf_on) {
+        for (int i = 1; i <= 9; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * i * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (g_rf_on) dt_second_shot(self, a1, a2, a3);
+            });
+        }
+    }
+
     if (g_dt_on) {
         double now = [NSDate date].timeIntervalSince1970;
         if (now >= g_dt_readyAt && (now - g_dt_last) > 0.30) {
@@ -1662,6 +1671,8 @@ static UIViewController *g_hostVC = nil;
     UILabel      *_nsInd;
     UILabel      *_dtInd;
     CAShapeLayer *_dtRing;
+    UIView       *_pageRage;
+    UISwitch     *_rfSw;
     NSMutableArray *_pitchBtns;
     NSMutableArray *_yawBtns;
     UISlider     *_slPitch;
@@ -1705,6 +1716,7 @@ static UIViewController *g_hostVC = nil;
 - (void)onNsToggle:(UISwitch *)s;
 - (void)onDtToggle:(UISwitch *)s;
 - (void)updateIndicators;
+- (void)onRfToggle:(UISwitch *)sw;
 - (void)unlockUI:(BOOL)on;
 - (void)pushHWID:(NSString *)key;
 - (void)verifyKey:(NSString *)key;
@@ -1892,7 +1904,7 @@ static UIViewController *g_hostVC = nil;
     _nav.backgroundColor = [UIColor colorWithRed:0.075 green:0.082 blue:0.110 alpha:1];
     [_panel addSubview:_nav];
 
-    NSArray *titles = @[@"TrashTalk", @"Cloud", @"Anti-Aim"];
+    NSArray *titles = @[@"TrashTalk", @"Cloud", @"Anti-Aim", @"Ragebot"];
     for (int i = 0; i < (int)titles.count; i++) {
         UIButton *t = [UIButton buttonWithType:UIButtonTypeSystem];
         t.frame = CGRectMake(0, i * 38 + 6, navW, 34);
@@ -2220,34 +2232,6 @@ static UIViewController *g_hostVC = nil;
     [_slSpin addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
     [_yawBox addSubview:_slSpin];
 
-    UILabel *tools = [[UILabel alloc] initWithFrame:CGRectMake(0, 300, 60, 14)];
-    tools.text = @"TOOLS";
-    tools.textColor = [UIColor colorWithWhite:0.42 alpha:1];
-    tools.font = [UIFont boldSystemFontOfSize:9];
-    [_miscScroll addSubview:tools];
-
-    _nsSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 318, 51, 31)];
-    _nsSw.on = NO;
-    _nsSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
-    [_nsSw addTarget:self action:@selector(onNsToggle:) forControlEvents:UIControlEventValueChanged];
-    [_miscScroll addSubview:_nsSw];
-    UILabel *nsl = [[UILabel alloc] initWithFrame:CGRectMake(56, 324, 120, 18)];
-    nsl.text = @"无扩散 (NS)";
-    nsl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
-    nsl.font = [UIFont systemFontOfSize:10];
-    [_miscScroll addSubview:nsl];
-
-    _dtSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 356, 51, 31)];
-    _dtSw.on = NO;
-    _dtSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
-    [_dtSw addTarget:self action:@selector(onDtToggle:) forControlEvents:UIControlEventValueChanged];
-    [_miscScroll addSubview:_dtSw];
-    UILabel *dtl = [[UILabel alloc] initWithFrame:CGRectMake(56, 362, 120, 18)];
-    dtl.text = @"Double Tap (DT)";
-    dtl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
-    dtl.font = [UIFont systemFontOfSize:10];
-    [_miscScroll addSubview:dtl];
-
     UILabel *hint2 = [[UILabel alloc] initWithFrame:CGRectMake(0, 400, cw, 56)];
     hint2.numberOfLines = 4;
     hint2.textColor = [UIColor colorWithWhite:0.4 alpha:1];
@@ -2256,6 +2240,50 @@ static UIViewController *g_hostVC = nil;
     [_miscScroll addSubview:hint2];
 
     _miscScroll.contentSize = CGSizeMake(cw, 470);
+
+    // --- Ragebot 页 ---
+    _pageRage = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cw, bodyH - 12)];
+    _pageRage.hidden = YES;
+    [_content addSubview:_pageRage];
+
+    UILabel *rt = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, cw, 14)];
+    rt.text = @"RAGEBOT";
+    rt.textColor = [UIColor colorWithWhite:0.42 alpha:1];
+    rt.font = [UIFont boldSystemFontOfSize:9];
+    [_pageRage addSubview:rt];
+
+    _nsSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 22, 51, 31)];
+    _nsSw.on = NO;
+    _nsSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
+    [_nsSw addTarget:self action:@selector(onNsToggle:) forControlEvents:UIControlEventValueChanged];
+    [_pageRage addSubview:_nsSw];
+    UILabel *nsl = [[UILabel alloc] initWithFrame:CGRectMake(56, 28, 160, 18)];
+    nsl.text = @"无扩散 (No Spread)";
+    nsl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    nsl.font = [UIFont systemFontOfSize:10];
+    [_pageRage addSubview:nsl];
+
+    _dtSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 62, 51, 31)];
+    _dtSw.on = NO;
+    _dtSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
+    [_dtSw addTarget:self action:@selector(onDtToggle:) forControlEvents:UIControlEventValueChanged];
+    [_pageRage addSubview:_dtSw];
+    UILabel *dtl = [[UILabel alloc] initWithFrame:CGRectMake(56, 68, 160, 18)];
+    dtl.text = @"Double Tap (2s 充能)";
+    dtl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    dtl.font = [UIFont systemFontOfSize:10];
+    [_pageRage addSubview:dtl];
+
+    _rfSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 102, 51, 31)];
+    _rfSw.on = NO;
+    _rfSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
+    [_rfSw addTarget:self action:@selector(onRfToggle:) forControlEvents:UIControlEventValueChanged];
+    [_pageRage addSubview:_rfSw];
+    UILabel *rfl = [[UILabel alloc] initWithFrame:CGRectMake(56, 108, 160, 18)];
+    rfl.text = @"速射 (Rapid Fire 10发/秒)";
+    rfl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    rfl.font = [UIFont systemFontOfSize:10];
+    [_pageRage addSubview:rfl];
 
     // --- 装饰占位页 ---
     _pageEmpty = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cw, bodyH - 12)];
@@ -2802,6 +2830,13 @@ static UIViewController *g_hostVC = nil;
     tt_log(@"ui unlock=%d", on);
 }
 
+- (void)onRfToggle:(UISwitch *)sw
+{
+    g_rf_on = sw.on ? 1 : 0;
+    tt_log(@"rf=%d", g_rf_on);
+    if (g_rf_on) try_dt_hook();
+}
+
 - (void)onNsToggle:(UISwitch *)sw
 {
     g_ns_on = sw.on ? 1 : 0;
@@ -2877,6 +2912,8 @@ static UIViewController *g_hostVC = nil;
         _pageMain.hidden = NO; _tab = 0;
     } else if (tag == 2) {
         _pageMisc.hidden = NO; _tab = 2;
+    } else if (tag == 3) {
+        _pageRage.hidden = NO; _tab = 3;
     } else if (tag == 1) {
         _pageCloud.hidden = NO; _tab = 1;
         NSString *u = [[NSUserDefaults standardUserDefaults] stringForKey:@"tt_cloud_url"];
@@ -3188,7 +3225,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v15 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v16 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
