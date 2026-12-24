@@ -641,6 +641,7 @@ static int   g_dtHookOk = 0, g_dtTried = 0;
 
 static int   in_unity_text(void *p);
 static int   install_b_hook(void *target, void *repl);
+static int   install_trampoline(void *target, void *wrapper, void **outTramp);
 static void *cls(NSString *ns, NSString *name);
 
 static void *cls_any(NSString *name)
@@ -1200,20 +1201,7 @@ static int in_unity_text(void *p)
     return 0;
 }
 
-static void *method_native(void *mi)
-{
-    if (!mi) return NULL;
-    static int logged = 0;
-    for (int off = 0; off <= 96; off += 8) {
-        void *v = *(void **)((uint8_t *)mi + off);
-        if (!v) continue;
-        if (in_unity_text(v)) {
-            if (!logged && off != 0) { tt_log(@"mptr 命中 offset=%d v=%p", off, v); logged = 1; }
-            return v;
-        }
-    }
-    return NULL;
-}
+
 
 static int install_b_hook(void *target, void *repl)
 {
@@ -3248,7 +3236,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v17 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v18 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
