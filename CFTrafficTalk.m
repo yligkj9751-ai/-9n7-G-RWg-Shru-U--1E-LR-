@@ -642,6 +642,12 @@ static int   g_dtHookOk = 0, g_dtTried = 0;
 static int   in_unity_text(void *p);
 static int   install_b_hook(void *target, void *repl);
 static int   install_trampoline(void *target, void *wrapper, void **outTramp);
+static void *ensure_cam_move(void);
+static void *obj_field(void *inst, void *cls, NSString *name);
+static void *transform_of(void *go);
+static void *local_controller(void);
+static void  aa_apply(void);
+static void  tp_apply(void);
 static void *cls(NSString *ns, NSString *name);
 
 static void *cls_any(NSString *name)
@@ -758,6 +764,113 @@ static void try_dt_hook(void)
     int rc = install_trampoline(fp, (void *)dt_shoot_probe, &g_dtTramp);
     tt_log(@"dt: Shoot target=%p rc=%d", fp, rc);
     if (rc == 0) g_dtHookOk = 1;
+}
+
+
+
+// ============================================================
+// Ragebot：选靶（屏幕最近）+ 视角转向（Aimbot）
+// ============================================================
+static int    g_aim_on = 0;
+static void  *g_target = NULL;
+static float  g_targetDist = 0;
+
+static float v3len(const float v[3]){ return sqrtf(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); }
+
+static int pos_of(void *tr, float out[3])
+{
+    if (!tr) return 0;
+    void *k = p_object_get_class ? p_object_get_class(tr) : NULL;
+    void *m = method_inherited(k, "get_position_Injected", 1);
+    if (!m) return 0;
+    out[0]=0; out[1]=0; out[2]=0;
+    void *a[1] = { out };
+    void *exc = NULL;
+    p_invoke(m, tr, a, &exc);
+    return exc ? 0 : vec_ok(out);
+}
+
+static void aim_scan(void)
+{
+    if (!g_aim_on || !g_skelInst || !cSkeleton) return;
+    void *cam = camera_main();
+    if (!cam) return;
+    void *camCls = p_object_get_class ? p_object_get_class(cam) : cCamera;
+    void *w2s = p_method_find(camCls, "WorldToScreenPoint", 1);
+    if (!w2s) return;
+
+    CGFloat W = [UIScreen mainScreen].bounds.size.width;
+    CGFloat H = [UIScreen mainScreen].bounds.size.height;
+    CGFloat cx = W * 0.5, cy = H * 0.5;
+
+    void *best = NULL; float bestD = 1e9f; float bestDist = 0;
+    void *arr = find_objects_of_type(cSkeleton);
+    if (!arr || !p_array_len) return;
+    int n = (int)p_array_len(arr);
+    if (n <= 0 || n > 64) return;
+    void **el = (void **)((uint8_t *)arr + 0x20);
+
+    for (int i = 0; i < n; i++) {
+        void *cand = el[i];
+        if (!cand || cand == g_skelInst) continue;
+        void *ck = p_object_get_class ? p_object_get_class(cand) : cSkeleton;
+        void *headObj = obj_field(cand, ck, @"_headBone");
+        void *headTr = transform_of(headObj);
+        float head[3];
+        if (!pos_of(headTr, head)) continue;
+
+        void *a1[1] = { head };
+        void *exc = NULL;
+        void *sp = p_invoke(w2s, cam, a1, &exc);
+        if (exc || !sp) continue;
+        float *s3 = (float *)sp;
+        if (!vec_ok(s3) || s3[2] < 0.1f) continue;
+        CGFloat sx = s3[0] / [UIScreen mainScreen].scale;
+        CGFloat sy = H - s3[1] / [UIScreen mainScreen].scale;
+        if (sx < 0 || sx > W || sy < 0 || sy > H) continue;
+
+        float d = sqrtf((sx-cx)*(sx-cx) + (sy-cy)*(sy-cy));
+        if (d < bestD) {
+            bestD = d; best = cand;
+            float camPos[3];
+            void *camTr = transform_of(cam);
+            if (pos_of(camTr, camPos)) bestDist = v3len((float[3]){head[0]-camPos[0], head[1]-camPos[1], head[2]-camPos[2]});
+        }
+    }
+    g_target = best; g_targetDist = bestDist;
+    static int lg = 0;
+    if (!lg && best) { lg = 1; tt_log(@"aim: lock dist=%.1f", g_targetDist); }
+}
+
+static void aim_apply(void)
+{
+    if (!g_aim_on || !g_target) return;
+    ensure_cam_move();
+    if (!g_camMove) return;
+    void *ck = p_object_get_class ? p_object_get_class(g_target) : cSkeleton;
+    (void)ck;
+    // 目标头骨世界坐标
+    void *skCls = p_object_get_class ? p_object_get_class(g_target) : cSkeleton;
+    void *headObj = obj_field(g_target, skCls, @"_headBone");
+    void *headTr = transform_of(headObj);
+    float head[3];
+    if (!pos_of(headTr, head)) return;
+    // 相机世界坐标
+    void *cam = camera_main();
+    if (!cam) return;
+    float camPos[3];
+    void *camTr = transform_of(cam);
+    if (!pos_of(camTr, camPos)) return;
+
+    float dx = head[0]-camPos[0], dy = head[1]-camPos[1], dz = head[2]-camPos[2];
+    float yaw = atan2f(dx, dz) * 180.0f / (float)M_PI;
+    float pitch = -atan2f(dy, sqrtf(dx*dx+dz*dz)) * 180.0f / (float)M_PI;
+    if (yaw > 180) yaw -= 360; if (yaw < -180) yaw += 360;
+
+    void *fy = p_field_find(cCamMove, "yaw");
+    void *fp = p_field_find(cCamMove, "pitch");
+    if (fy) p_field_set(g_camMove, fy, &yaw);
+    if (fp) p_field_set(g_camMove, fp, &pitch);
 }
 
 static void aa_apply(void);
@@ -1684,6 +1797,7 @@ static UIViewController *g_hostVC = nil;
     CAShapeLayer *_dtRing;
     UIView       *_pageRage;
     UISwitch     *_rfSw;
+    UISwitch     *_aimSw;
     NSMutableArray *_pitchBtns;
     NSMutableArray *_yawBtns;
     UISlider     *_slPitch;
@@ -1727,7 +1841,14 @@ static UIViewController *g_hostVC = nil;
 - (void)onNsToggle:(UISwitch *)s;
 - (void)onDtToggle:(UISwitch *)s;
 - (void)updateIndicators;
+- (void)onAimToggle:(UISwitch *)sw
+{
+    g_aim_on = sw.on ? 1 : 0;
+    tt_log(@"aimbot=%d", g_aim_on);
+}
+
 - (void)onRfToggle:(UISwitch *)sw;
+- (void)onAimToggle:(UISwitch *)sw;
 - (void)unlockUI:(BOOL)on;
 - (void)pushHWID:(NSString *)key;
 - (void)verifyKey:(NSString *)key;
@@ -2296,6 +2417,17 @@ static UIViewController *g_hostVC = nil;
     rfl.font = [UIFont systemFontOfSize:10];
     [_pageRage addSubview:rfl];
 
+    _aimSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 142, 51, 31)];
+    _aimSw.on = NO;
+    _aimSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
+    [_aimSw addTarget:self action:@selector(onAimToggle:) forControlEvents:UIControlEventValueChanged];
+    [_pageRage addSubview:_aimSw];
+    UILabel *aiml = [[UILabel alloc] initWithFrame:CGRectMake(56, 148, 160, 18)];
+    aiml.text = @"Aimbot（转向最近目标）";
+    aiml.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    aiml.font = [UIFont systemFontOfSize:10];
+    [_pageRage addSubview:aiml];
+
     // --- 装饰占位页 ---
     _pageEmpty = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cw, bodyH - 12)];
     _pageEmpty.hidden = YES;
@@ -2390,6 +2522,7 @@ static UIViewController *g_hostVC = nil;
     if (g_aa_on) aa_apply();
     if (g_ns_on) try_ns_hook();
     if (g_dt_on) try_dt_hook();
+    if (g_aim_on) { aim_scan(); aim_apply(); }
     [self updateIndicators];
 }
 
@@ -2841,6 +2974,12 @@ static UIViewController *g_hostVC = nil;
     tt_log(@"ui unlock=%d", on);
 }
 
+- (void)onAimToggle:(UISwitch *)sw
+{
+    g_aim_on = sw.on ? 1 : 0;
+    tt_log(@"aimbot=%d", g_aim_on);
+}
+
 - (void)onRfToggle:(UISwitch *)sw
 {
     g_rf_on = sw.on ? 1 : 0;
@@ -3236,7 +3375,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v18 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v19 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
