@@ -1409,24 +1409,18 @@ static void aa_apply(void)
         }
     }
 
-    // ---- 兜底：手动转骨骼（只影响本机）----
-    // ---- YAW：动模型根 ----
+    // ---- YAW + PITCH 都作用在模型根（遁地式俯仰，本地可见）----
     if (g_skelTr) {
         float baseYaw = yaw_of_quat(g_bodyOrig);
         float yaw = baseYaw + yaw_offset(dt);
+        float pv  = pitch_value(dt);
         float halfY = yaw * 0.5f * (float)M_PI / 180.0f;
+        float halfX = (-pv) * 0.5f * (float)M_PI / 180.0f;
         float qy[4] = { 0.0f, sinf(halfY), 0.0f, cosf(halfY) };
-        set_quat(g_skelTr, qy);
-    }
-
-    // ---- PITCH：动头骨（在头自身空间叠加，保留下巴/脖子姿态）----
-    if (g_headTr) {
-        float pitch = pitch_value(dt);
-        float halfX = (-pitch) * 0.5f * (float)M_PI / 180.0f;
         float qx[4] = { sinf(halfX), 0.0f, 0.0f, cosf(halfX) };
         float q[4];
-        qmul(g_headOrig, qx, q);
-        set_quat(g_headTr, q);
+        qmul(qy, qx, q);
+        set_quat(g_skelTr, q);
     }
 }
 
@@ -2997,7 +2991,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v9 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v10 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
