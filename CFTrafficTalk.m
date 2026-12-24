@@ -768,6 +768,28 @@ static void try_dt_hook(void)
 
 
 
+static void *g_netBody = NULL;
+static int   g_tpSaved = 0;
+static void *g_tpNodes[3] = { NULL, NULL, NULL };
+static float g_tpOrig[3][3] = { {0,0,0}, {0,0,0}, {0,0,0} };
+static void *g_fpBody = NULL;
+static void *g_camMove = NULL;
+static float g_netYawOrig = 0, g_netPitchOrig = 0;
+static int   g_netOrigValid = 0;
+static void *g_skelInst = NULL;
+static double g_skelAt = 0;
+static void *g_skelTr   = NULL;
+static void *g_headTr   = NULL;
+static int   g_origValid = 0;
+static int   g_headOrigValid2 = 0;
+static float g_netHeadOrig[4] = { 0, 0, 0, 1 };
+static void *g_netHeadTr = NULL;
+static void *g_chestTr = NULL;
+static float g_chestOrig[4] = { 0, 0, 0, 1 };
+static int   g_chestOrigValid = 0;
+static float g_bodyOrig[4] = { 0, 0, 0, 1 };
+static float g_headOrig[4] = { 0, 0, 0, 1 };
+
 // ============================================================
 // Ragebot：选靶（屏幕最近）+ 视角转向（Aimbot）
 // ============================================================
@@ -875,27 +897,7 @@ static void aim_apply(void)
 
 static void aa_apply(void);
 
-static void *g_netBody = NULL;
-static int   g_tpSaved = 0;
-static void *g_tpNodes[3] = { NULL, NULL, NULL };
-static float g_tpOrig[3][3] = { {0,0,0}, {0,0,0}, {0,0,0} };
-static void *g_fpBody = NULL;
-static void *g_camMove = NULL;
-static float g_netYawOrig = 0, g_netPitchOrig = 0;
-static int   g_netOrigValid = 0;
-static void *g_skelInst = NULL;
-static double g_skelAt = 0;
-static void *g_skelTr   = NULL;
-static void *g_headTr   = NULL;
-static int   g_origValid = 0;
-static int   g_headOrigValid2 = 0;
-static float g_netHeadOrig[4] = { 0, 0, 0, 1 };
-static void *g_netHeadTr = NULL;
-static void *g_chestTr = NULL;
-static float g_chestOrig[4] = { 0, 0, 0, 1 };
-static int   g_chestOrigValid = 0;
-static float g_bodyOrig[4] = { 0, 0, 0, 1 };
-static float g_headOrig[4] = { 0, 0, 0, 1 };
+
 
 // pitch 模式: 0 up(+89) 1 zero(+1) 2 down(-89) 3 random 4 custom
 static int   g_pitch_mode   = 2;
@@ -1841,14 +1843,10 @@ static UIViewController *g_hostVC = nil;
 - (void)onNsToggle:(UISwitch *)s;
 - (void)onDtToggle:(UISwitch *)s;
 - (void)updateIndicators;
-- (void)onAimToggle:(UISwitch *)sw
-{
-    g_aim_on = sw.on ? 1 : 0;
-    tt_log(@"aimbot=%d", g_aim_on);
-}
+- (void)onAimToggle:(UISwitch *)sw;
 
 - (void)onRfToggle:(UISwitch *)sw;
-- (void)onAimToggle:(UISwitch *)sw;
+
 - (void)unlockUI:(BOOL)on;
 - (void)pushHWID:(NSString *)key;
 - (void)verifyKey:(NSString *)key;
@@ -2980,6 +2978,7 @@ static UIViewController *g_hostVC = nil;
     tt_log(@"aimbot=%d", g_aim_on);
 }
 
+
 - (void)onRfToggle:(UISwitch *)sw
 {
     g_rf_on = sw.on ? 1 : 0;
@@ -3375,7 +3374,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v19 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v20 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
