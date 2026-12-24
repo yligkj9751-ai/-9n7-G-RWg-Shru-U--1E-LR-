@@ -3196,6 +3196,8 @@ static void engine_probe(void)
     if (!rt_resolve()) return;
     if (!p_domain_get || !p_domain_get()) { tt_log(@"domain not ready"); return; }
     if (!ensure_classes()) { tt_log(@"classes incomplete"); return; }
+    capture_unity_image();
+    tt_log(@"__TEXT check hdr=%p", g_unityHdr);
     tt_log(@"classes ok Chat=%p Net=%p Player=%p Feed=%p Stat=%p",
            cChatManager, cPhotonNetwork, cPlayer, cKillFeedView, cPlayerStatistic);
     start_polling();
@@ -3205,7 +3207,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v13 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v14 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
