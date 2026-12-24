@@ -1606,6 +1606,7 @@ static UIViewController *g_hostVC = nil;
 - (void)startIntro;
 - (void)checkLicense;
 - (void)onActivate;
+- (void)onPaste;
 - (void)unlockUI:(BOOL)on;
 - (void)pushHWID:(NSString *)key;
 - (void)verifyKey:(NSString *)key;
@@ -1876,9 +1877,12 @@ static UIViewController *g_hostVC = nil;
     // 卡密输入移进遮罩，垂直居中，避免被裁掉
     _gate.frame = CGRectMake(-4, -4, cw + 8, bodyH - 4);
     [_gate addSubview:_keyField];
-    _keyField.frame = CGRectMake(14, 118, cw - 90, 30);
+    _keyField.frame = CGRectMake(14, 118, cw - 150, 30);
     [_gate addSubview:_actBtn];
     _actBtn.frame = CGRectMake(cw - 70, 118, 58, 30);
+
+    UIButton *pasteBtn = [self btn:@"粘贴" frame:CGRectMake(cw - 132, 118, 56, 30) target:@selector(onPaste) size:11];
+    [_gate addSubview:pasteBtn];
     [_gate addSubview:_licenseLabel];
     _licenseLabel.frame = CGRectMake(14, 154, cw - 24, 40);
     _licenseLabel.numberOfLines = 2;
@@ -2522,6 +2526,16 @@ static UIViewController *g_hostVC = nil;
     [t resume];
 }
 
+- (void)onPaste
+{
+    NSString *t = UIPasteboard.generalPasteboard.string;
+    if (!t.length) { _licenseLabel.text = @"剪贴板为空"; return; }
+    t = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    _keyField.text = t;
+    _licenseLabel.text = [NSString stringWithFormat:@"已粘贴 %lu 字符", (unsigned long)t.length];
+    tt_log(@"pasted key len=%lu", (unsigned long)t.length);
+}
+
 - (void)onActivate
 {
     NSString *k = [_keyField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -2983,7 +2997,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v8 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v9 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
