@@ -628,32 +628,14 @@ static int esp_compute(float screenW, float screenH)
 static int   g_tp_on  = 0;
 static float g_tp_dist = 3.0f;
 static void tp_apply(void);
-static void *method_native(void *mi);
-static int install_trampoline(void *target, void *wrapper, void **outTramp);
-static int install_b_hook(void *target, void *repl);
-
-
-
-// ============================================================
-// 无扩散 (NS) + DoubleTap (DT)
-// ============================================================
-static void *cArmsCtl = NULL;
-static void *cLife = NULL;
-static void *cNetArms = NULL;
-static void *g_armsInst = NULL;
-static int   g_ns_on = 0, g_dt_on = 0;
-static int   g_ns_count = 0;
-static double g_dt_last = 0;
-static double g_dt_readyAt = 0;
-static void *g_dtTramp = NULL;
-static int   g_dtHookOk = 0, g_dtTried = 0;
-
-static void *cls_any(NSString *name)
+static void *method_native(void *mi)
 {
-    void *k = cls(@"", name);
-    if (!k) k = cls(@"ScarletWork.Game", name);
-    if (!k) k = cls(@"ScarletWork.Game.Net", name);
-    return k;
+    if (!mi) return NULL;
+    void *p0 = *(void **)mi;
+    void *p1 = *(void **)((uint8_t *)mi + 8);
+    if (p0 && in_unity_text(p0)) return p0;
+    if (p1 && in_unity_text(p1)) return p1;
+    return NULL;
 }
 
 static void *ensure_arms(void)
@@ -1458,7 +1440,6 @@ static void aa_apply(void)
 
     // ---- 优先：写 NetBody 的 _yaw / _pitch（这是同步给别人的权威值）----
     // 不做网络同步：AA 仅本地可见（避免发包异常）
-    try_late_hook();
     // 本地玩家没有 NetBody（那是远端身体），只用本地骨骼，保证第三人称看得到
     g_netBody = NULL;
     if (0 && g_netBody && p_field_find && p_field_set) {
@@ -3207,7 +3188,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v14 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v15 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
