@@ -630,6 +630,7 @@ static float g_tp_dist = 3.0f;
 static void tp_apply(void);
 static void *method_native(void *mi);
 static int install_trampoline(void *target, void *wrapper, void **outTramp);
+static int install_b_hook(void *target, void *repl);
 
 
 
@@ -669,19 +670,31 @@ static void *ensure_arms(void)
     return g_armsInst;
 }
 
-static void no_spread_apply(void)
+static int  g_nsHookOk = 0;
+static int  g_nsTried = 0;
+
+// 被 hook 的 get_NextShotSpread 替身：永远返回 0（无扩散）
+static float ns_zero(void *self) { (void)self; return 0.0f; }
+
+static void try_ns_hook(void)
 {
-    if (!g_ns_on) return;
+    if (!g_ns_on || g_nsHookOk || g_nsTried >= 60) return;
+    g_nsTried++;
     void *a = ensure_arms();
-    if (!a || !p_field_find || !p_field_set) return;
-    // 只动实例上的两个移动精度系数，避开可能为 static/const 的字段（写 static 会崩）
-    static const char *names[] = { "MOVEMENT_ACCURACY_FLOOR", "MOVEMENT_ACCURACY_CEILING" };
-    for (int i = 0; i < 2; i++) {
-        void *f = p_field_find(cArmsCtl, names[i]);
-        if (!f) continue;
-        float z = 0.0f;
-        p_field_set(a, f, &z);
-    }
+    if (!a) return;
+    void *k = p_object_get_class ? p_object_get_class(a) : cArmsCtl;
+    if (!k) return;
+    void *mi = p_method_find(k, "get_NextShotSpread", 0);
+    if (!mi) mi = p_method_find(k, "get_ScopeInaccuracy", 0);
+    if (!mi) { if (g_nsTried == 1) tt_log(@"ns: 无 spread getter"); return; }
+    // 调用一次强制 IL2CPP 编译出本地代码
+    BOOL ok = NO;
+    invoke_int(mi, a, &ok);
+    void *fp = method_native(mi);
+    if (!fp) { if (g_nsTried == 10) tt_log(@"ns: native 仍为 0"); return; }
+    int rc = install_b_hook(fp, (void *)ns_zero);
+    tt_log(@"ns: hook target=%p rc=%d", fp, rc);
+    if (rc == 0) g_nsHookOk = 1;
 }
 
 static void dt_second_shot(void *self, void *a1, void *a2, void *a3)
@@ -2355,7 +2368,8 @@ static UIViewController *g_hostVC = nil;
 - (void)combatTick
 {
     if (g_aa_on) aa_apply();
-    if (g_ns_on) no_spread_apply();
+    if (g_ns_on) try_ns_hook();
+    if (g_dt_on) try_dt_hook();
     [self updateIndicators];
 }
 
@@ -2811,7 +2825,6 @@ static UIViewController *g_hostVC = nil;
 {
     g_ns_on = sw.on ? 1 : 0;
     tt_log(@"ns=%d", g_ns_on);
-    if (g_ns_on) no_spread_apply();
 }
 
 - (void)onDtToggle:(UISwitch *)sw
@@ -2823,7 +2836,7 @@ static UIViewController *g_hostVC = nil;
 
 - (void)updateIndicators
 {
-    if (_nsInd) _nsInd.text = [NSString stringWithFormat:@"NS (%d)", g_ns_count];
+    if (_nsInd) _nsInd.text = g_nsHookOk ? [NSString stringWithFormat:@"NS (%d)", g_ns_count] : @"NS x";
     if (_dtInd) _dtInd.text = g_dtHookOk ? @"DT" : @"DT x";
     if (_dtRing) {
         if (!g_dtHookOk) { _dtRing.strokeEnd = 0; return; }
@@ -3192,7 +3205,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v12 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v13 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
