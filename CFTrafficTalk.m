@@ -1555,6 +1555,9 @@ static UIViewController *g_hostVC = nil;
     UISwitch     *_aaSw;
     NSTimer      *_combatTimer;
     CADisplayLink *_link;
+    BOOL          _gBase;
+    double        _gRoll0;
+    double        _gPitch0;
     UIView       *_intro;
     UILabel      *_introCount;
     UILabel      *_introState;
@@ -2314,10 +2317,18 @@ static UIViewController *g_hostVC = nil;
 - (void)applyGyro:(double)roll pitch:(double)pitch
 {
     if (!_bubble) return;
+    // 首次采基准：手机当前姿态 = 正对，不再随绝对角度倾斜
+    if (!_gBase) { _gRoll0 = roll; _gPitch0 = pitch; _gBase = YES; }
+
+    double dr = roll - _gRoll0;
+    double dp = pitch - _gPitch0;
+    if (dr >  0.45) dr =  0.45; if (dr < -0.45) dr = -0.45;
+    if (dp >  0.45) dp =  0.45; if (dp < -0.45) dp = -0.45;
+
     CATransform3D t = CATransform3DIdentity;
-    t.m34 = -1.0 / 700.0;
-    t = CATransform3DRotate(t, (CGFloat)(pitch * 0.6), 1, 0, 0);
-    t = CATransform3DRotate(t, (CGFloat)(roll * 0.6), 0, 1, 0);
+    t.m34 = -1.0 / 900.0;
+    t = CATransform3DRotate(t, (CGFloat)(dp * 0.45), 1, 0, 0);
+    t = CATransform3DRotate(t, (CGFloat)(dr * 0.45), 0, 1, 0);
     _bubble.layer.transform = t;
     if (_panel) _panel.layer.transform = t;
 }
@@ -2687,6 +2698,11 @@ static UIViewController *g_hostVC = nil;
 {
     _panel.hidden = !_panel.hidden;
     if (!_panel.hidden) {
+        _gBase = NO;                       // 下次陀螺仪回调重新采基准
+        _panel.layer.transform = CATransform3DIdentity;
+        _bubble.layer.transform = CATransform3DIdentity;
+    }
+    if (!_panel.hidden) {
         // 每次打开回到屏幕正中
         CGRect B = self.bounds, F = _panel.frame;
         F.origin = CGPointMake((B.size.width - F.size.width) / 2.0,
@@ -2967,7 +2983,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v7 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v8 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
