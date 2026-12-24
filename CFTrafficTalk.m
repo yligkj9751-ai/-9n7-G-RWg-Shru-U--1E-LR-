@@ -628,6 +628,29 @@ static int esp_compute(float screenW, float screenH)
 static int   g_tp_on  = 0;
 static float g_tp_dist = 3.0f;
 static void tp_apply(void);
+static void *cArmsCtl = NULL;
+static void *cNetArms = NULL;
+static void *cLife = NULL;
+static void *g_armsInst = NULL;
+static int   g_ns_on = 0, g_dt_on = 0, g_rf_on = 0;
+static int   g_ns_count = 0;
+static double g_dt_last = 0;
+static double g_dt_readyAt = 0;
+static void *g_dtTramp = NULL;
+static int   g_dtHookOk = 0, g_dtTried = 0;
+
+static int   in_unity_text(void *p);
+static int   install_b_hook(void *target, void *repl);
+static void *cls(NSString *ns, NSString *name);
+
+static void *cls_any(NSString *name)
+{
+    void *k = cls(@"", name);
+    if (!k) k = cls(@"ScarletWork.Game", name);
+    if (!k) k = cls(@"ScarletWork.Game.Net", name);
+    return k;
+}
+
 static void *method_native(void *mi)
 {
     if (!mi) return NULL;
@@ -3225,7 +3248,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v16 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v17 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
