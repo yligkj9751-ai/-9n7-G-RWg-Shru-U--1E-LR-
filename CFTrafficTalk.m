@@ -1689,6 +1689,7 @@ static UIViewController *g_hostVC = nil;
     UIPanGestureRecognizer *bpan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragBubble:)];
     [_bubble addGestureRecognizer:bpan];
     [self addSubview:_bubble];
+    _bubble.hidden = YES;
 
     // ---- 主面板 ----
     _panel = [[UIView alloc] initWithFrame:CGRectMake(_panelOrigin.x, _panelOrigin.y, pw, ph)];
@@ -1868,6 +1869,17 @@ static UIViewController *g_hostVC = nil;
     _gateLabel.font = [UIFont systemFontOfSize:11];
     _gateLabel.text = @"";
     [_gate addSubview:_gateLabel];
+
+    // 卡密输入移进遮罩，垂直居中，避免被裁掉
+    _gate.frame = CGRectMake(-4, -4, cw + 8, bodyH - 4);
+    [_gate addSubview:_keyField];
+    _keyField.frame = CGRectMake(14, 118, cw - 90, 30);
+    [_gate addSubview:_actBtn];
+    _actBtn.frame = CGRectMake(cw - 70, 118, 58, 30);
+    [_gate addSubview:_licenseLabel];
+    _licenseLabel.frame = CGRectMake(14, 154, cw - 24, 40);
+    _licenseLabel.numberOfLines = 2;
+    _licenseLabel.textAlignment = NSTextAlignmentCenter;
 
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, 268, cw, 40)];
     hint.numberOfLines = 2;
@@ -2955,7 +2967,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v6 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Ciallo v7 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
