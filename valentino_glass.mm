@@ -81,7 +81,9 @@ static void DrawMenu()
     if(!g_open) return;
     ImGuiIO& io = ImGui::GetIO();
     float W=io.DisplaySize.x, H=io.DisplaySize.y;
-    ImVec2 win(ImMin(W*0.86f,520.f), ImMin(H*0.66f,460.f));
+    float ww = W*0.86f; if (ww > 520.f) ww = 520.f;
+    float hh = H*0.66f; if (hh > 460.f) hh = 460.f;
+    ImVec2 win(ww, hh);
     static ImVec2 pos(-1,-1);
     if(pos.x<0) pos=ImVec2((W-win.x)*0.5f,(H-win.y)*0.5f);
     if(pos.x+win.x>W) pos.x=W-win.x-8; if(pos.y+win.y>H) pos.y=H-win.y-24;
@@ -102,7 +104,7 @@ static void DrawMenu()
     // 拖动：标题栏区域
     ImGui::SetCursorPos(ImVec2(0,0));
     ImGui::InvisibleButton("##drag",ImVec2(win.x,44));
-    if(ImGui::IsItemActive()) pos += io.MouseDelta;
+    if(ImGui::IsItemActive()){ pos.x += io.MouseDelta.x; pos.y += io.MouseDelta.y; }
     ImGui::SetCursorPos(ImVec2(18,12));
     ImGui::TextColored(ImVec4(0.42f,0.60f,0.84f,1.f),"VALENTINO");
     ImGui::SetCursorPos(ImVec2(win.x-56,10));
