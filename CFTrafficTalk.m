@@ -896,6 +896,54 @@ static void aim_apply(void)
     if (fp) p_field_set(g_camMove, fp, &pitch);
 }
 
+
+// ============================================================
+// 诊断：打印 MethodInfo 前 96 字节，标出哪些槽位落在 __TEXT
+// 只需要一次，用来确定 methodPointer 的真实偏移
+// ============================================================
+static void dump_mi(const char *label, void *mi)
+{
+    if (!mi) { tt_log(@"MI %s = NULL", label); return; }
+    tt_log(@"MI %s @ %p", label, mi);
+    int codeSlots = 0;
+    for (int off = 0; off <= 88; off += 8) {
+        void *v = *(void **)((uint8_t *)mi + off);
+        int inText = (v && in_unity_text(v)) ? 1 : 0;
+        if (inText) codeSlots++;
+        tt_log(@"  +%02d = %p%s", off, v, inText ? "  <TEXT>" : "");
+    }
+    tt_log(@"  => %s codeSlots=%d", label, codeSlots);
+}
+
+static void dump_methods(void)
+{
+    static int done = 0;
+    if (done) return;
+    done = 1;
+    tt_log(@"===== MethodInfo 布局诊断 begin =====");
+    tt_log(@"unity hdr=%p slide=%#lx textRange=[%#lx,%#lx]" ,
+           g_unityHdr, (long)g_unitySlide, 0UL, 0UL);
+
+    if (!cNetArms) cNetArms = cls(@"ScarletWork.Game.Net", @"NetArms");
+    if (cNetArms) {
+        dump_mi("NetArms.Shoot(3)", p_method_find(cNetArms, "Shoot", 3));
+        dump_mi("NetArms.Shot(1)", p_method_find(cNetArms, "Shot", 1));
+    }
+    if (!cPlayerNetwork) cPlayerNetwork = cls_any(@"PlayerNetwork");
+    if (cPlayerNetwork) dump_mi("PlayerNetwork.Write(1)", p_method_find(cPlayerNetwork, "Write", 1));
+
+    void *a = ensure_arms();
+    if (a) {
+        void *k = p_object_get_class(a);
+        dump_mi("ArmsController.get_NextShotSpread(0)", p_method_find(k, "get_NextShotSpread", 0));
+        dump_mi("ArmsController.get_ScopeInaccuracy(0)", p_method_find(k, "get_ScopeInaccuracy", 0));
+    }
+    if (!cFPSCamera) cFPSCamera = cls_any(@"PlayerFPSCamera");
+    if (cFPSCamera) dump_mi("PlayerFPSCamera.LateUpdate(0)", p_method_find(cFPSCamera, "LateUpdate", 0));
+
+    tt_log(@"===== MethodInfo 布局诊断 end =====");
+}
+
 static void aa_apply(void);
 
 
@@ -1354,6 +1402,7 @@ static void aa_try_hook(void)
     g_hookAttempts++;
     g_hookTried = 1;
     capture_unity_image();
+    dump_methods();
     if (!g_unityHdr) { tt_log(@"hook: 找不到 UnityFramework 镜像"); return; }
     if (!cNetBody) { tt_log(@"hook: 无 NetBody 类"); return; }
 
@@ -2524,9 +2573,7 @@ static UIViewController *g_hostVC = nil;
 - (void)combatTick
 {
     if (g_aa_on) aa_apply();
-    if (g_ns_on) try_ns_hook();
-    if (g_dt_on) try_dt_hook();
-    if (g_aim_on) { aim_scan(); aim_apply(); }
+    // 钩子布局未确定前，不执行 NS/DT/Aim，避免崩溃
     [self updateIndicators];
 }
 
@@ -3378,6 +3425,7 @@ static void engine_probe(void)
     if (!p_domain_get || !p_domain_get()) { tt_log(@"domain not ready"); return; }
     if (!ensure_classes()) { tt_log(@"classes incomplete"); return; }
     capture_unity_image();
+    dump_methods();
     tt_log(@"__TEXT check hdr=%p", g_unityHdr);
     tt_log(@"classes ok Chat=%p Net=%p Player=%p Feed=%p Stat=%p",
            cChatManager, cPhotonNetwork, cPlayer, cKillFeedView, cPlayerStatistic);
@@ -3422,7 +3470,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v21 2026-12-25 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v22 2026-12-25 diag === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
