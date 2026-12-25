@@ -18,6 +18,7 @@
 #import <stdarg.h>
 #import <time.h>
 #import <string.h>
+#import "valentino_glass.h"
 #include <math.h>
 #include <sys/mman.h>
 
@@ -1857,6 +1858,8 @@ static UIViewController *g_hostVC = nil;
 - (void)onTpToggle:(UISwitch *)s;
 - (void)onAaToggle:(UISwitch *)s;
 - (void)combatTick;
+- (void)startCombatTimer;
+@property (nonatomic) BOOL panelHidden;
 - (void)onLink:(CADisplayLink *)l;
 - (void)onPitchMode:(UIButton *)b;
 - (void)onYawMode:(UIButton *)b;
@@ -1866,6 +1869,8 @@ static UIViewController *g_hostVC = nil;
 @end
 
 @implementation CFTTOverlay
+- (void)setPanelHidden:(BOOL)h { _panel.hidden = h; }
+- (BOOL)panelHidden { return _panel.hidden; }
 
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
 {
@@ -3086,6 +3091,8 @@ static UIViewController *g_hostVC = nil;
 
 - (void)togglePanel
 {
+    ValentinoUI_SetOpen(ValentinoUI_IsOpen() ? 0 : 1);
+    if (YES) return;
     _panel.hidden = !_panel.hidden;
     if (!_panel.hidden) {
         _gBase = NO;                       // 下次陀螺仪回调重新采基准
@@ -3290,6 +3297,12 @@ static BOOL attach_overlay(void)
     [vc.view addSubview:ov];
     g_hostVC = vc;
     g_overlay = ov;
+    [ov startCombatTimer];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        ValentinoUI_Start((__bridge void *)vc.view);
+        ov.panelHidden = YES;
+    });
     tt_log(@"overlay attached");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ [ov startIntro]; });
@@ -3369,6 +3382,40 @@ static void engine_probe(void)
     tt_log(@"classes ok Chat=%p Net=%p Player=%p Feed=%p Stat=%p",
            cChatManager, cPhotonNetwork, cPlayer, cKillFeedView, cPlayerStatistic);
     start_polling();
+}
+
+void Valentino_SetFlag(int which, int on)
+{
+    switch (which) {
+        case 0: g_aa_on = on; break;
+        case 1: g_ns_on = on; break;
+        case 2: g_dt_on = on; if (on) try_dt_hook(); break;
+        case 3: g_rf_on = on; break;
+        case 4: g_aim_on = on; break;
+        case 5: g_enabled = on; break;
+        default: break;
+    }
+}
+int Valentino_GetFlag(int which)
+{
+    switch (which) {
+        case 0: return g_aa_on;
+        case 1: return g_ns_on;
+        case 2: return g_dt_on;
+        case 3: return g_rf_on;
+        case 4: return g_aim_on;
+        case 5: return g_enabled;
+        default: return 0;
+    }
+}
+void Valentino_SetMode(int which, int value)
+{
+    if (which == 0) g_pitch_mode = value;
+    else g_yaw_mode = value;
+}
+int Valentino_GetMode(int which)
+{
+    return (which == 0) ? g_pitch_mode : g_yaw_mode;
 }
 
 __attribute__((constructor))
