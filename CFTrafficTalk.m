@@ -965,17 +965,27 @@ static void shoot_probe(void *self, void *a1, void *a2, void *a3)
 
 static void try_shoot_hook(void)
 {
-    if (g_shootOk || g_shootTried >= 8) return;
+    if (g_shootTried >= 1) return;      // 只探一次，不补丁、不崩
     g_shootTried++;
     if (!cNetArms) cNetArms = cls(@"ScarletWork.Game.Net", @"NetArms");
-    if (!cNetArms) return;
+    if (!cNetArms) { tt_log(@"shoot: 无 NetArms 类"); return; }
     void *mi = p_method_find(cNetArms, "Shoot", 3);
-    if (!mi) { tt_log(@"shoot: 无方法"); return; }
+    if (!mi) { tt_log(@"shoot: 无 Shoot(3)"); return; }
     void *fp = method_native(mi);
-    if (!fp) { tt_log(@"shoot: native=0"); return; }
-    int rc = install_trampoline(fp, (void *)shoot_probe, &g_shootTramp);
-    tt_log(@"shoot: target=%p rc=%d", fp, rc);
-    if (rc == 0) g_shootOk = 1;
+    tt_log(@"shoot: probe mi=%p native=%p", mi, fp);
+    if (!fp) return;
+    // 只读前 4 条指令，判断能不能安全打补丁
+    uint32_t *w = (uint32_t *)fp;
+    tt_log(@"shoot: ins %08x %08x %08x %08x", w[0], w[1], w[2], w[3]);
+    int pcrel = 0;
+    for (int i = 0; i < 4; i++) {
+        uint32_t t = w[i];
+        if ((t & 0x7C000000u) == 0x14000000u) pcrel = 1;
+        if ((t & 0x7C000000u) == 0x94000000u) pcrel = 1;
+        if ((t & 0x1F000000u) == 0x10000000u) pcrel = 1;
+        if ((t & 0x3B000000u) == 0x18000000u) pcrel = 1;
+    }
+    tt_log(@"shoot: pcrel=%d（0 表示可以安全 trampoline）", pcrel);
 }
 
 static void aa_apply(void);
@@ -3504,7 +3514,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v23 2026-12-25 === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v24 2026-12-25 probe === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
