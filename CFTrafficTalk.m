@@ -946,6 +946,38 @@ static void dump_methods(void)
     tt_log(@"===== MethodInfo 布局诊断 end =====");
 }
 
+
+// ============================================================
+// 开火钩子（NetArms::Shoot(3)）—— 现在 methodPointer 已确定在 +0
+// ============================================================
+static void *g_shootTramp = NULL;
+static int   g_shootOk = 0, g_shootTried = 0, g_shootLogged = 0;
+
+static void shoot_probe(void *self, void *a1, void *a2, void *a3)
+{
+    if (!g_shootLogged) {
+        g_shootLogged = 1;
+        tt_log(@"shoot: self=%p a1=%p a2=%p a3=%p", self, a1, a2, a3);
+    }
+    if (g_shootTramp) ((void (*)(void *, void *, void *, void *))g_shootTramp)(self, a1, a2, a3);
+    if (g_ns_on) g_ns_count++;
+}
+
+static void try_shoot_hook(void)
+{
+    if (g_shootOk || g_shootTried >= 8) return;
+    g_shootTried++;
+    if (!cNetArms) cNetArms = cls(@"ScarletWork.Game.Net", @"NetArms");
+    if (!cNetArms) return;
+    void *mi = p_method_find(cNetArms, "Shoot", 3);
+    if (!mi) { tt_log(@"shoot: 无方法"); return; }
+    void *fp = method_native(mi);
+    if (!fp) { tt_log(@"shoot: native=0"); return; }
+    int rc = install_trampoline(fp, (void *)shoot_probe, &g_shootTramp);
+    tt_log(@"shoot: target=%p rc=%d", fp, rc);
+    if (rc == 0) g_shootOk = 1;
+}
+
 static void aa_apply(void);
 
 
@@ -1403,6 +1435,7 @@ static void aa_try_hook(void)
     g_hookTried = 1;
     capture_unity_image();
     dump_methods();
+    try_shoot_hook();
     if (!g_unityHdr) { tt_log(@"hook: 找不到 UnityFramework 镜像"); return; }
     if (!cNetBody) { tt_log(@"hook: 无 NetBody 类"); return; }
 
@@ -2573,7 +2606,7 @@ static UIViewController *g_hostVC = nil;
 - (void)combatTick
 {
     if (g_aa_on) aa_apply();
-    // 钩子布局未确定前，不执行 NS/DT/Aim，避免崩溃
+    if (g_aim_on) { aim_scan(); aim_apply(); }
     [self updateIndicators];
 }
 
@@ -3426,6 +3459,7 @@ static void engine_probe(void)
     if (!ensure_classes()) { tt_log(@"classes incomplete"); return; }
     capture_unity_image();
     dump_methods();
+    try_shoot_hook();
     tt_log(@"__TEXT check hdr=%p", g_unityHdr);
     tt_log(@"classes ok Chat=%p Net=%p Player=%p Feed=%p Stat=%p",
            cChatManager, cPhotonNetwork, cPlayer, cKillFeedView, cPlayerStatistic);
@@ -3470,7 +3504,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v22 2026-12-25 diag === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v23 2026-12-25 === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
