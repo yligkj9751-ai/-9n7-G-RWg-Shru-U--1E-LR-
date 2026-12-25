@@ -2,68 +2,38 @@ name: build
 on: [push, workflow_dispatch]
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
-      - name: 构建
+      - name: 环境
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: 拉 ImGui
+        run: git clone --depth 1 https://github.com/ocornut/imgui.git imgui
+
+      - name: 编译
         run: |
           set -eo pipefail
-          {
-            echo '>>> 1. 源码'
-            wc -l CFTrafficTalk.m valentino_glass.mm
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=14.0 -fobjc-arc -O2 -I. -Iimgui -Iimgui/backends"
+          xcrun --sdk iphoneos clang -c $CFLAGS CFTrafficTalk.m -o main.o
+          xcrun --sdk iphoneos clang++ -x objective-c++ -std=c++17 -fblocks -c $CFLAGS valentino_glass.mm -o glass.o
+          for f in imgui imgui_draw imgui_tables imgui_widgets; do
+            xcrun --sdk iphoneos clang++ -x c++ -std=c++17 -c $CFLAGS imgui/$f.cpp -o $f.o
+          done
+          xcrun --sdk iphoneos clang++ -x objective-c++ -std=c++17 -fblocks -c $CFLAGS imgui/backends/imgui_impl_metal.mm -o impl_metal.o
+          xcrun --sdk iphoneos clang++ -dynamiclib -arch arm64 -isysroot $SDK -miphoneos-version-min=14.0 \
+            -framework Foundation -framework UIKit -framework Metal -framework MetalKit -framework QuartzCore \
+            -install_name @executable_path/Frameworks/Valentino.dylib \
+            main.o glass.o imgui.o imgui_draw.o imgui_tables.o imgui_widgets.o impl_metal.o \
+            -o Valentino.dylib
+          file Valentino.dylib
+          ls -la Valentino.dylib
 
-            echo '>>> 2. 工具'
-            sudo apt-get update -q
-            sudo apt-get install -y -q clang lld git
-            clang --version | head -1
-
-            echo '>>> 3. iOS SDK'
-            git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git sdks
-            cd sdks
-            git sparse-checkout set iPhoneOS16.5.sdk 2>/dev/null || git sparse-checkout set iPhoneOS14.5.sdk 2>/dev/null || git sparse-checkout set --no-cone 'iPhoneOS*.sdk'
-            cd ..
-            SDK=$(ls -d "$PWD"/sdks/iPhoneOS*.sdk | head -1)
-            echo "SDK=$SDK"
-
-            echo '>>> 4. ImGui'
-            git clone --depth 1 https://github.com/ocornut/imgui.git imgui
-
-            echo '>>> 5. 编译'
-            FLAGS="-target arm64-apple-ios13.0 -isysroot $SDK -fobjc-arc -O2 -include stdio.h -include dispatch/dispatch.h -include pthread.h -include unistd.h"
-            CXX="clang++ -std=c++17 -fblocks -I imgui -I imgui/backends -I ."
-            clang -c $FLAGS CFTrafficTalk.m -o main.o
-            clang++ -c $FLAGS $CXX valentino_glass.mm -o glass.o
-            clang++ -c $FLAGS $CXX imgui/imgui.cpp -o i1.o
-            clang++ -c $FLAGS $CXX imgui/imgui_draw.cpp -o i2.o
-            clang++ -c $FLAGS $CXX imgui/imgui_tables.cpp -o i3.o
-            clang++ -c $FLAGS $CXX imgui/imgui_widgets.cpp -o i4.o
-            clang++ -c $FLAGS $CXX imgui/backends/imgui_impl_metal.mm -o i5.o
-
-            echo '>>> 6. 链接'
-            clang++ -dynamiclib -fuse-ld=lld -Wl,-undefined,dynamic_lookup \
-              -target arm64-apple-ios13.0 -isysroot "$SDK" \
-              -framework Foundation -framework UIKit -framework Metal -framework MetalKit -framework QuartzCore \
-              -install_name @executable_path/Frameworks/Valentino.dylib \
-              main.o glass.o i1.o i2.o i3.o i4.o i5.o -o Valentino.dylib
-
-            echo '>>> 7. 检查'
-            file Valentino.dylib
-            ls -la Valentino.dylib
-          } 2>&1 | tee build.log
-
-      - name: 上传日志
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: build.log
-          if-no-files-found: warn
-
-      - name: 上传 dylib
-        if: success()
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: Valentino-dylib
           path: Valentino.dylib
-          if-no-files-found: warn
