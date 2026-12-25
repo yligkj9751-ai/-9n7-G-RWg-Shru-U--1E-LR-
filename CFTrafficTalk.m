@@ -3181,8 +3181,6 @@ static UIViewController *g_hostVC = nil;
 
 - (void)togglePanel
 {
-    ValentinoUI_SetOpen(ValentinoUI_IsOpen() ? 0 : 1);
-    if (YES) return;
     _panel.hidden = !_panel.hidden;
     if (!_panel.hidden) {
         _gBase = NO;                       // 下次陀螺仪回调重新采基准
@@ -3387,12 +3385,7 @@ static BOOL attach_overlay(void)
     [vc.view addSubview:ov];
     g_hostVC = vc;
     g_overlay = ov;
-    [ov startCombatTimer];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        ValentinoUI_Start((__bridge void *)vc.view);
-        ov.panelHidden = YES;
-    });
+    [ov startCombatTimer];   // ImGui 覆盖层暂时停用（首帧崩溃待查），先用 UIKit 面板
     tt_log(@"overlay attached");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ [ov startIntro]; });
@@ -3514,7 +3507,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v24 2026-12-25 probe === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v25 2026-12-25 uikit === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
