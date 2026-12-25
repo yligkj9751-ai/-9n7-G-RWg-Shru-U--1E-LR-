@@ -5,6 +5,7 @@
 #import  <UIKit/UIKit.h>
 #import  <Metal/Metal.h>
 #import  <QuartzCore/CAMetalLayer.h>
+static void RenderFrame(void);
 
 // ---- 与 CFTrafficTalk.m 共享的开关索引 ----
 enum { kFlagAA = 0, kFlagNS, kFlagDT, kFlagRF, kFlagAim, kFlagTrash };
@@ -65,7 +66,7 @@ static void DrawGlass(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding)
 {
     ImU32 top = IM_COL32(255, 255, 255, 34);
     ImU32 bot = IM_COL32(255, 255, 255, 6);
-    dl->AddRectFilledMultiColor(a, b, top, top, bot, bot, rounding);
+    dl->AddRectFilledMultiColor(a, b, top, top, bot, bot);
     dl->AddRect(a, b, IM_COL32(255, 255, 255, 46), rounding, 0, 1.2f);
     // 顶部高光
     dl->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, a.y + 3),
@@ -218,8 +219,7 @@ void ValentinoUI_Start(void *hostView)
 
     ImGui_ImplMetal_Init(g_dev);
 
-    MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
-    ImGui_ImplMetal_CreatePipelines(rpd);
+    ImGui_ImplMetal_CreateDeviceObjects(g_dev);
 
     g_link = [CADisplayLink displayLinkWithTarget:[[ValentinoTicker alloc] init]
                                          selector:@selector(tick:)];
