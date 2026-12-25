@@ -1922,7 +1922,7 @@ static UIViewController *g_hostVC = nil;
     _bubble.backgroundColor = [UIColor colorWithRed:0.043 green:0.051 blue:0.071 alpha:0.88];
     _bubble.layer.borderWidth = 1.5;
     _bubble.layer.borderColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1].CGColor;
-    [_bubble setTitle:@"CA" forState:UIControlStateNormal];
+    [_bubble setTitle:@"VA" forState:UIControlStateNormal];
     _bubble.titleLabel.font = [UIFont boldSystemFontOfSize:13];
     [_bubble setTitleColor:[UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1] forState:UIControlStateNormal];
     _bubble.clipsToBounds = YES;
@@ -1991,7 +1991,7 @@ static UIViewController *g_hostVC = nil;
     [_panel addSubview:_header];
 
     UILabel *logo = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, 180, 18)];
-    logo.text = @"Ciallo";
+    logo.text = @"Valentino";
     logo.textColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
     logo.font = [UIFont boldSystemFontOfSize:14];
     [_header addSubview:logo];
@@ -2110,7 +2110,7 @@ static UIViewController *g_hostVC = nil;
     _license = @"CHECKING";
 
     _keyField = [[UITextField alloc] initWithFrame:CGRectMake(0, 296, cw - 62, 28)];
-    _keyField.placeholder = @"Ciallo-VIP-...";
+    _keyField.placeholder = @"Valentino-...";
     _keyField.textColor = [UIColor whiteColor];
     _keyField.font = [UIFont systemFontOfSize:10];
     _keyField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.07];
@@ -2448,9 +2448,10 @@ static UIViewController *g_hostVC = nil;
     [self rebuildConfigList];
     [self refreshMisc];
     [self startGyro];
-    NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:@"ciallo_key"];
+    [self unlockUI:YES];
+    NSString *savedKey = nil;
     if (savedKey.length) { _keyField.text = savedKey; [self verifyKey:savedKey]; }
-    else { [self checkLicense]; }
+    else { _licenseLabel.text = @"UNLOCKED"; }
 }
 
 - (void)onEspToggle:(UISwitch *)s
@@ -2733,14 +2734,14 @@ static UIViewController *g_hostVC = nil;
 
     // 左侧 CA
     UILabel *ca = [[UILabel alloc] initWithFrame:CGRectMake(10, 12, 46, 38)];
-    ca.text = @"CA";
+    ca.text = @"VA";
     ca.textColor = [UIColor whiteColor];
     ca.font = [UIFont boldSystemFontOfSize:26];
     [_intro addSubview:ca];
 
     // 右上 Ciallo
     UILabel *nm = [[UILabel alloc] initWithFrame:CGRectMake(62, 9, 140, 16)];
-    nm.text = @"Ciallo";
+    nm.text = @"Valentino";
     nm.textColor = [UIColor whiteColor];
     nm.font = [UIFont boldSystemFontOfSize:12];
     [_intro addSubview:nm];
@@ -3374,7 +3375,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Ciallo v20 2026-12-24 loaded pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v21 2026-12-25 loaded pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
