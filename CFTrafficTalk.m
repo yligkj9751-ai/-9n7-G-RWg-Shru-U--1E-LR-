@@ -644,6 +644,8 @@ static int   in_unity_text(void *p);
 static int   install_b_hook(void *target, void *repl);
 static int   install_trampoline(void *target, void *wrapper, void **outTramp);
 static void *ensure_cam_move(void);
+static void *g_unityHdr = NULL;
+static intptr_t g_unitySlide = 0;
 static void *obj_field(void *inst, void *cls, NSString *name);
 static void *transform_of(void *go);
 static void *local_controller(void);
@@ -1314,8 +1316,6 @@ static float yaw_offset(double dt)
 // ============================================================
 // 内联 hook（4 字节 B 跳转，最小足迹）
 // ============================================================
-static void *g_unityHdr = NULL;
-static intptr_t g_unitySlide = 0;
 static void *g_yawFieldCur = NULL;
 static int  g_hookYawOk = 0;
 static int  g_hookTried = 0;
