@@ -6,37 +6,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 构建（全部输出写入 build.log）
+      - name: 构建
         run: |
           set -eo pipefail
           {
             echo '>>> 1. 源码'
-            wc -l CFTrafficTalk.m
-            grep -c Ciallo CFTrafficTalk.m || true
+            wc -l CFTrafficTalk.m valentino_glass.mm
 
-            echo '>>> 2. 装工具'
+            echo '>>> 2. 工具'
             sudo apt-get update -q
             sudo apt-get install -y -q clang lld git
             clang --version | head -1
 
-            echo '>>> 3. 取 iOS SDK'
+            echo '>>> 3. iOS SDK'
             git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git sdks
             cd sdks
             git sparse-checkout set iPhoneOS16.5.sdk 2>/dev/null || git sparse-checkout set iPhoneOS14.5.sdk 2>/dev/null || git sparse-checkout set --no-cone 'iPhoneOS*.sdk'
             cd ..
-            SDK=$(ls -d "$PWD"/sdks/iPhoneOS*.sdk 2>/dev/null | head -1)
+            SDK=$(ls -d "$PWD"/sdks/iPhoneOS*.sdk | head -1)
             echo "SDK=$SDK"
-            ls "$SDK" | head -5
 
-            echo '>>> 4. 编译'
-            clang -target arm64-apple-ios13.0 -arch arm64 -isysroot "$SDK" -include stdio.h -include dispatch/dispatch.h -include pthread.h -include unistd.h -fobjc-arc -fblocks -fobjc-runtime=ios-13.0.0 -O2 -dynamiclib -fuse-ld=lld -Wl,-undefined,dynamic_lookup -F"$SDK/System/Library/Frameworks" -L"$SDK/usr/lib" -framework Foundation -framework UIKit -install_name @executable_path/Frameworks/CFTrafficTalk.dylib -o CFTrafficTalk.dylib CFTrafficTalk.m
+            echo '>>> 4. ImGui'
+            git clone --depth 1 https://github.com/ocornut/imgui.git imgui
 
-            echo '>>> 5. 检查产物'
-            file CFTrafficTalk.dylib
-            ls -la CFTrafficTalk.dylib
+            echo '>>> 5. 编译'
+            FLAGS="-target arm64-apple-ios13.0 -isysroot $SDK -fobjc-arc -O2 -include stdio.h -include dispatch/dispatch.h -include pthread.h -include unistd.h"
+            CXX="clang++ -std=c++17 -fblocks -I imgui -I imgui/backends -I ."
+            clang -c $FLAGS CFTrafficTalk.m -o main.o
+            clang++ -c $FLAGS $CXX valentino_glass.mm -o glass.o
+            clang++ -c $FLAGS $CXX imgui/imgui.cpp -o i1.o
+            clang++ -c $FLAGS $CXX imgui/imgui_draw.cpp -o i2.o
+            clang++ -c $FLAGS $CXX imgui/imgui_tables.cpp -o i3.o
+            clang++ -c $FLAGS $CXX imgui/imgui_widgets.cpp -o i4.o
+            clang++ -c $FLAGS $CXX imgui/backends/imgui_impl_metal.mm -o i5.o
+
+            echo '>>> 6. 链接'
+            clang++ -dynamiclib -fuse-ld=lld -Wl,-undefined,dynamic_lookup \
+              -target arm64-apple-ios13.0 -isysroot "$SDK" \
+              -framework Foundation -framework UIKit -framework Metal -framework MetalKit -framework QuartzCore \
+              -install_name @executable_path/Frameworks/Valentino.dylib \
+              main.o glass.o i1.o i2.o i3.o i4.o i5.o -o Valentino.dylib
+
+            echo '>>> 7. 检查'
+            file Valentino.dylib
+            ls -la Valentino.dylib
           } 2>&1 | tee build.log
 
-      - name: 上传日志（失败也能下载）
+      - name: 上传日志
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -48,6 +64,6 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: CFTrafficTalk-dylib
-          path: CFTrafficTalk.dylib
+          name: Valentino-dylib
+          path: Valentino.dylib
           if-no-files-found: warn
