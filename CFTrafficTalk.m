@@ -1003,6 +1003,48 @@ static int   g_gh_releaseFrames = 0;
 static int   g_gh_autoThrow = 0;
 
 // 当前房间名（如 de_mirage / mirage）→ 只取地图部分
+
+typedef struct {
+    char  map[32];
+    char  name[72];
+    char  move[20];
+    char  weapon[20];
+    float x, y, z, pitch, yaw;
+} gh_line_t;
+
+static gh_line_t g_gh[400];
+static int   g_gh_n = 0;
+static int   g_gh_on = 0;
+static int   g_gh_auto = 0;
+static char  g_gh_map[32] = {0};
+static char  g_gh_text[320] = {0};
+static float g_gh_dist = 0;
+
+static void gh_parse(void)
+{
+    if (g_gh_n) return;
+    for (int i = 0; i < kGrenadeLineCount && g_gh_n < 400; i++) {
+        const char *l = kGrenadeLines[i];
+        if (!l || !*l) continue;
+        if (strncmp(l, "map,", 4) == 0) continue;
+        char buf[512];
+        strncpy(buf, l, sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
+        char *f[10] = {0};
+        int n = 0; char *p = buf;
+        while (n < 10) { f[n++] = p; char *c = strchr(p, ','); if (!c) break; *c = 0; p = c + 1; }
+        if (n < 9) continue;
+        gh_line_t *g = &g_gh[g_gh_n];
+        snprintf(g->map, sizeof(g->map), "%s", f[0]);
+        snprintf(g->name, sizeof(g->name), "%s", f[1]);
+        snprintf(g->move, sizeof(g->move), "%s", f[2]);
+        snprintf(g->weapon, sizeof(g->weapon), "%s", f[4] ? f[4] : "");
+        g->x = (float)atof(f[5]); g->y = (float)atof(f[6]); g->z = (float)atof(f[7]);
+        g->pitch = (float)atof(f[8]); g->yaw = (float)atof(f[9]);
+        g_gh_n++;
+    }
+    tt_log(@"grenade: %d points loaded", g_gh_n);
+}
+
 static void gh_get_map(char out[32])
 {
     out[0] = 0;
@@ -1032,6 +1074,33 @@ static void gh_get_map(char out[32])
     char *u = strrchr(out, '_');
     if (u && u != out + 2) { /* 保留 de_xxx 本体 */ }
 }
+static const char *gh_weapon_kind(void)
+{
+    static const char *kinds[] = { "smoke", "molotov", "flash", "hegrenade", "grenade" };
+    static int logged = 0;
+    void *pc = local_controller();
+    if (!pc) return NULL;
+    void *k = p_object_get_class ? p_object_get_class(pc) : cPlayerController;
+    if (!k) return NULL;
+    void *arms = obj_field(pc, k, @"_armsController");
+    if (!arms) { if (!logged) { logged = 1; tt_log(@"gh: 无 _armsController"); } return NULL; }
+    void *ak = p_object_get_class ? p_object_get_class(arms) : NULL;
+    if (!ak) return NULL;
+    void *mw = method_inherited(ak, "get_MainWeapon", 0);
+    if (!mw) { if (!logged) { logged = 1; tt_log(@"gh: 无 get_MainWeapon"); } return NULL; }
+    void *exc = NULL;
+    void *w = p_invoke(mw, arms, NULL, &exc);
+    if (exc || !w) return NULL;
+    void *wk = p_object_get_class ? p_object_get_class(w) : NULL;
+    const char *cn = (wk && p_class_name) ? p_class_name(wk) : NULL;
+    if (!logged) { logged = 1; tt_log(@"gh: weapon class=%s", cn ? cn : "?"); }
+    if (!cn) return NULL;
+    for (int i = 0; i < 5; i++) {
+        if (strcasestr(cn, kinds[i])) return kinds[i];
+    }
+    return NULL;
+}
+
 static void gh_update(void)
 {
     if (!g_gh_on) return;
@@ -1112,32 +1181,6 @@ static void gh_update(void)
 }
 
 
-static const char *gh_weapon_kind(void)
-{
-    static const char *kinds[] = { "smoke", "molotov", "flash", "hegrenade", "grenade" };
-    static int logged = 0;
-    void *pc = local_controller();
-    if (!pc) return NULL;
-    void *k = p_object_get_class ? p_object_get_class(pc) : cPlayerController;
-    if (!k) return NULL;
-    void *arms = obj_field(pc, k, @"_armsController");
-    if (!arms) { if (!logged) { logged = 1; tt_log(@"gh: 无 _armsController"); } return NULL; }
-    void *ak = p_object_get_class ? p_object_get_class(arms) : NULL;
-    if (!ak) return NULL;
-    void *mw = method_inherited(ak, "get_MainWeapon", 0);
-    if (!mw) { if (!logged) { logged = 1; tt_log(@"gh: 无 get_MainWeapon"); } return NULL; }
-    void *exc = NULL;
-    void *w = p_invoke(mw, arms, NULL, &exc);
-    if (exc || !w) return NULL;
-    void *wk = p_object_get_class ? p_object_get_class(w) : NULL;
-    const char *cn = (wk && p_class_name) ? p_class_name(wk) : NULL;
-    if (!logged) { logged = 1; tt_log(@"gh: weapon class=%s", cn ? cn : "?"); }
-    if (!cn) return NULL;
-    for (int i = 0; i < 5; i++) {
-        if (strcasestr(cn, kinds[i])) return kinds[i];
-    }
-    return NULL;
-}
 
 
 
