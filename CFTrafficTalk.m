@@ -648,6 +648,7 @@ static int   g_dtHookOk = 0, g_dtTried = 0;
 static int   in_unity_text(void *p);
 static int   install_b_hook(void *target, void *repl);
 static int   g_dryRun = 1;
+static int   install_ptr_hook(void *mi, void *wrapper, void **orig);
 static int   install_trampoline(void *target, void *wrapper, void **outTramp);
 static void *ensure_cam_move(void);
 static void *g_unityHdr = NULL;
@@ -1164,20 +1165,6 @@ static int fire_pressed_probe(void *self, void *m)
     return r;
 }
 
-static void try_fire_hook(void)
-{
-    if (g_fireOk || g_fireTried >= 6) return;
-    g_fireTried++;
-    if (!cGrenadeCtl) cGrenadeCtl = cls(@"ScarletWork.Game.Grenades", @"GrenadeController");
-    if (!cGrenadeCtl) { tt_log(@"firehook: 无 GrenadeController"); return; }
-    void *mi = p_method_find(cGrenadeCtl, "IsFirePressed", 0);
-    if (!mi) { tt_log(@"firehook: 无 IsFirePressed"); return; }
-    void *fp = method_native(mi);
-    if (!fp) { tt_log(@"firehook: native=0"); return; }
-    int rc = install_trampoline(fp, (void *)fire_pressed_probe, &g_fireTramp);
-    tt_log(@"firehook: target=%p rc=%d", fp, rc);
-    if (rc == 0) g_fireOk = 1;
-}
 
 
 // MethodInfo 指针替换钩子（不碰 __TEXT，避免 mprotect 代码页被杀）
