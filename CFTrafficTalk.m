@@ -647,6 +647,7 @@ static int   g_dtHookOk = 0, g_dtTried = 0;
 
 static int   in_unity_text(void *p);
 static int   install_b_hook(void *target, void *repl);
+static int   g_dryRun = 1;
 static int   install_trampoline(void *target, void *wrapper, void **outTramp);
 static void *ensure_cam_move(void);
 static void *g_unityHdr = NULL;
@@ -1639,15 +1640,7 @@ static int install_b_hook(void *target, void *repl)
     if ((d & 3) != 0) return -2;
     if (d > (1LL << 27) - 1 || d < -(1LL << 27)) return -3;   // B 只有 ±128MB
     uintptr_t page = (uintptr_t)target & ~(uintptr_t)0xFFF;
-    int r2 = mprotect((void *)page, 0x4000, PROT_READ | PROT_WRITE);
-    tt_log(@"hook: mprotect(text page=%p)=%d", (void *)page, r2);
-    if (r2 != 0) return -4;
-    if (g_dryRun) {
-        tt_log(@"hook: 演练模式，不写目标（可写）");
-        mprotect((void *)page, 0x4000, PROT_READ | PROT_EXEC);
-        *outTramp = NULL;
-        return -9;
-    }
+    if (mprotect((void *)page, 0x4000, PROT_READ | PROT_WRITE) != 0) return -4;
     uint32_t imm = ((uint32_t)(d >> 2)) & 0x03FFFFFFu;
     uint32_t ins = 0x14000000u | imm;
     *(uint32_t *)target = ins;
@@ -1716,7 +1709,6 @@ static int ins_is_pcrel(uint32_t i)
     return 0;
 }
 
-static int g_dryRun = 1;
 
 static int install_trampoline(void *target, void *wrapper, void **outTramp)
 {
