@@ -1682,10 +1682,7 @@ static void aa_try_hook(void)
     if (g_hookAttempts >= 30) return;
     g_hookAttempts++;
     g_hookTried = 1;
-    capture_unity_image();
-    dump_methods();
-    try_shoot_hook();
-    try_fire_hook();
+    capture_unity_image();   // 只读镜像信息，不装钩子、不改内存
     if (!g_unityHdr) { tt_log(@"hook: 找不到 UnityFramework 镜像"); return; }
     if (!cNetBody) { tt_log(@"hook: 无 NetBody 类"); return; }
 
@@ -3386,7 +3383,7 @@ static UIViewController *g_hostVC = nil;
 {
     g_gh_autoThrow = sw.on ? 1 : 0;
     tt_log(@"autothrow=%d", g_gh_autoThrow);
-    if (g_gh_autoThrow) try_fire_hook();
+    if (g_gh_autoThrow) tt_log(@"autothrow: 钩子未启用（稳定模式）");
 }
 
 - (void)onGhAutoToggle:(UISwitch *)sw
@@ -3798,10 +3795,7 @@ static void engine_probe(void)
     if (!rt_resolve()) return;
     if (!p_domain_get || !p_domain_get()) { tt_log(@"domain not ready"); return; }
     if (!ensure_classes()) { tt_log(@"classes incomplete"); return; }
-    capture_unity_image();
-    dump_methods();
-    try_shoot_hook();
-    try_fire_hook();
+    capture_unity_image();   // 只读镜像信息，不装钩子、不改内存
     tt_log(@"__TEXT check hdr=%p", g_unityHdr);
     tt_log(@"classes ok Chat=%p Net=%p Player=%p Feed=%p Stat=%p",
            cChatManager, cPhotonNetwork, cPlayer, cKillFeedView, cPlayerStatistic);
@@ -3846,7 +3840,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v32 2026-12-27 ptr hook === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v33 2026-12-27 stable === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
