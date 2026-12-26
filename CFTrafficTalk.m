@@ -1111,18 +1111,46 @@ static void gh_update(void)
 
     if (!g_gh_map[0]) gh_get_map(g_gh_map);
 
+    // 坐标标定：CSV 是 Source 单位，Unity 是米，先找出缩放系数
+    static float s_scale = 0.0f;
+    if (s_scale <= 0.0f) {
+        static const float cand[] = { 0.01f, 0.02f, 0.0254f, 0.05f, 0.1f };
+        float bestS = 0, bestD = 1e9f;
+        for (int ci = 0; ci < 5; ci++) {
+            float sc = cand[ci], md = 1e9f;
+            for (int i = 0; i < g_gh_n; i++) {
+                gh_line_t *g = &g_gh[i];
+                if (g_gh_map[0] && !strstr(g->map, g_gh_map)) continue;
+                float dx = g->x * sc - pos[0], dy = g->y * sc - pos[1], dz = g->z * sc - pos[2];
+                float d = sqrtf(dx*dx + dy*dy + dz*dz);
+                if (d < md) md = d;
+            }
+            if (md < bestD) { bestD = md; bestS = sc; }
+        }
+        s_scale = bestS > 0 ? bestS : 0.0254f;
+        tt_log(@"gh: 标定 scale=%.4f minDist=%.2f pos=(%.2f,%.2f,%.2f) map=%s",
+               s_scale, bestD, pos[0], pos[1], pos[2], g_gh_map[0] ? g_gh_map : "?");
+    }
+
     const char *kind = gh_weapon_kind();
+
+    // 先按 地图+投掷物 过滤；若一个都没有，逐级放宽
     float best = 1e9f; gh_line_t *hit = NULL;
-    for (int i = 0; i < g_gh_n; i++) {
-        gh_line_t *g = &g_gh[i];
-        if (g_gh_map[0] && strstr(g->map, g_gh_map) == NULL && strstr(g_gh_map, g->map) == NULL) continue;
-        if (kind && strcasestr(g->weapon, kind) == NULL) continue;   // 投掷物过滤
-        float dx = g->x - pos[0], dy = g->y - pos[1], dz = g->z - pos[2];
-        float d = sqrtf(dx*dx + dy*dy + dz*dz);
-        if (d < best) { best = d; hit = g; }
+    for (int pass = 0; pass < 3 && !hit; pass++) {
+        for (int i = 0; i < g_gh_n; i++) {
+            gh_line_t *g = &g_gh[i];
+            if (pass < 2 && g_gh_map[0] && !strstr(g->map, g_gh_map)) continue;
+            if (pass == 0 && kind && strcasestr(g->weapon, kind) == NULL) continue;
+            float dx = g->x * s_scale - pos[0];
+            float dy = g->y * s_scale - pos[1];
+            float dz = g->z * s_scale - pos[2];
+            float d = sqrtf(dx*dx + dy*dy + dz*dz);
+            if (d < best) { best = d; hit = g; }
+        }
+        if (!hit) tt_log(@"gh: pass%d 无匹配（kind=%s map=%s）", pass, kind ? kind : "-", g_gh_map[0] ? g_gh_map : "-");
     }
     g_gh_dist = best;
-    if (hit && best < 3.0f && g_gh_auto) {          // 站到点位：自动把视角对准该点位
+    if (hit && best < 1.0f && g_gh_auto) {          // 站到点位：自动把视角对准该点位
         ensure_cam_move();
         if (g_camMove) {
             float y = hit->yaw, pi = hit->pitch;
@@ -1132,12 +1160,12 @@ static void gh_update(void)
             if (fp) p_field_set(g_camMove, fp, &pi);
         }
     }
-    if (!hit || best > 40.0f) { snprintf(g_gh_text, sizeof(g_gh_text), "%s · 附近无点位", g_gh_map[0] ? g_gh_map : "?"); return; }
+    if (!hit || best > 6.0f) { snprintf(g_gh_text, sizeof(g_gh_text), "%s · 附近无点位", g_gh_map[0] ? g_gh_map : "?"); return; }
     snprintf(g_gh_text, sizeof(g_gh_text),
              "%s  |  偏差 %.1f  |  目标 %.1f°/%.1f°  |  %s %s%s",
              hit->name, best, hit->pitch, hit->yaw, hit->weapon,
              (hit->move[0] && strcmp(hit->move, "left") != 0) ? hit->move : "",
-             best < 3.0f ? "  ★就位" : "");
+             best < 1.0f ? "  ★就位" : "");
 }
 
 static void aa_apply(void);
@@ -3739,7 +3767,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v28 2026-12-27 helper tab === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v29 2026-12-27 gh calibrate === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
