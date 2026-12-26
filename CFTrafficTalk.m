@@ -1000,50 +1000,17 @@ static void *g_fireTramp = NULL;
 static int   g_fireOk = 0, g_fireTried = 0;
 static int   g_gh_releaseFrames = 0;
 static int   g_gh_autoThrow = 0;
-static void try_fire_hook(void);
-
-// ============================================================
-// 投掷物助手（内置点位）
-// ============================================================
-typedef struct {
-    char  map[32];
-    char  name[72];
-    char  move[20];
-    char  weapon[20];
-    float x, y, z, pitch, yaw;
-} gh_line_t;
-
-static gh_line_t g_gh[400];
-static int   g_gh_n = 0;
-static int   g_gh_on = 0;
-static int   g_gh_auto = 0;
-static char  g_gh_map[32] = {0};
-static char  g_gh_text[320] = {0};
-static float g_gh_dist = 0;
-
-static void gh_parse(void)
+static void try_fire_hook(void)
 {
-    if (g_gh_n) return;
-    for (int i = 0; i < kGrenadeLineCount && g_gh_n < 400; i++) {
-        const char *l = kGrenadeLines[i];
-        if (!l || !*l) continue;
-        if (strncmp(l, "map,", 4) == 0) continue;   // 表头
-        char buf[512];
-        strncpy(buf, l, sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
-        char *f[10] = {0};
-        int n = 0; char *p = buf;
-        while (n < 10) { f[n++] = p; char *c = strchr(p, ','); if (!c) break; *c = 0; p = c + 1; }
-        if (n < 9) continue;
-        gh_line_t *g = &g_gh[g_gh_n];
-        snprintf(g->map, sizeof(g->map), "%s", f[0]);
-        snprintf(g->name, sizeof(g->name), "%s", f[1]);
-        snprintf(g->move, sizeof(g->move), "%s", f[2]);
-        snprintf(g->weapon, sizeof(g->weapon), "%s", f[4] ? f[4] : "");
-        g->x = (float)atof(f[5]); g->y = (float)atof(f[6]); g->z = (float)atof(f[7]);
-        g->pitch = (float)atof(f[8]); g->yaw = (float)atof(f[9]);
-        g_gh_n++;
-    }
-    tt_log(@"grenade: %d points loaded", g_gh_n);
+    if (g_fireOk || g_fireTried >= 6) return;
+    g_fireTried++;
+    if (!cGrenadeCtl) cGrenadeCtl = cls(@"ScarletWork.Game.Grenades", @"GrenadeController");
+    if (!cGrenadeCtl) { tt_log(@"firehook: 无 GrenadeController"); return; }
+    void *mi = p_method_find(cGrenadeCtl, "IsFirePressed", 0);
+    if (!mi) { tt_log(@"firehook: 无 IsFirePressed"); return; }
+    int rc = install_ptr_hook(mi, (void *)fire_pressed_probe, &g_fireTramp);
+    tt_log(@"firehook: mi=%p rc=%d", mi, rc);
+    if (rc == 0) g_fireOk = 1;
 }
 
 // 当前房间名（如 de_mirage / mirage）→ 只取地图部分
@@ -1210,6 +1177,23 @@ static void try_fire_hook(void)
     int rc = install_trampoline(fp, (void *)fire_pressed_probe, &g_fireTramp);
     tt_log(@"firehook: target=%p rc=%d", fp, rc);
     if (rc == 0) g_fireOk = 1;
+}
+
+
+// MethodInfo 指针替换钩子（不碰 __TEXT，避免 mprotect 代码页被杀）
+static int install_ptr_hook(void *mi, void *wrapper, void **orig)
+{
+    if (!mi || !wrapper) return -1;
+    uintptr_t page = (uintptr_t)mi & ~(uintptr_t)0xFFF;
+    tt_log(@"ptrhook: mi=%p page=%p orig=%p", mi, (void *)page, *(void **)mi);
+    int r = mprotect((void *)page, 0x4000, PROT_READ | PROT_WRITE);
+    tt_log(@"ptrhook: mprotect(data)=%d", r);
+    if (r != 0) return -2;
+    *orig = *(void **)mi;
+    *(void **)mi = wrapper;
+    mprotect((void *)page, 0x4000, PROT_READ);
+    tt_log(@"ptrhook: 写入完成");
+    return 0;
 }
 
 static void aa_apply(void);
@@ -3831,7 +3815,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v31 2026-12-27 hook dry-run === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v32 2026-12-27 ptr hook === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
