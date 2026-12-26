@@ -1187,7 +1187,6 @@ static void gh_update(void)
 // ============================================================
 // 自动投掷：钩 GrenadeController::IsFirePressed，到点强制返回“已松手”
 // ============================================================
-static int   g_gh_releaseFrames = 0;      // >0 时强制松手
 
 static int fire_pressed_probe(void *self, void *m)
 {
