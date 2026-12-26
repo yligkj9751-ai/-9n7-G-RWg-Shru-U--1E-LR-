@@ -1639,7 +1639,15 @@ static int install_b_hook(void *target, void *repl)
     if ((d & 3) != 0) return -2;
     if (d > (1LL << 27) - 1 || d < -(1LL << 27)) return -3;   // B 只有 ±128MB
     uintptr_t page = (uintptr_t)target & ~(uintptr_t)0xFFF;
-    if (mprotect((void *)page, 0x4000, PROT_READ | PROT_WRITE) != 0) return -4;
+    int r2 = mprotect((void *)page, 0x4000, PROT_READ | PROT_WRITE);
+    tt_log(@"hook: mprotect(text page=%p)=%d", (void *)page, r2);
+    if (r2 != 0) return -4;
+    if (g_dryRun) {
+        tt_log(@"hook: 演练模式，不写目标（可写）");
+        mprotect((void *)page, 0x4000, PROT_READ | PROT_EXEC);
+        *outTramp = NULL;
+        return -9;
+    }
     uint32_t imm = ((uint32_t)(d >> 2)) & 0x03FFFFFFu;
     uint32_t ins = 0x14000000u | imm;
     *(uint32_t *)target = ins;
@@ -1708,6 +1716,8 @@ static int ins_is_pcrel(uint32_t i)
     return 0;
 }
 
+static int g_dryRun = 1;
+
 static int install_trampoline(void *target, void *wrapper, void **outTramp)
 {
     if (!target || !wrapper || !outTramp) return -1;
@@ -1717,7 +1727,8 @@ static int install_trampoline(void *target, void *wrapper, void **outTramp)
     // 可执行缓冲
     void *mem = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (!mem) return -6;
+    tt_log(@"hook: mmap=%p", mem);
+    if (mem == MAP_FAILED || !mem) return -6;
     uint32_t *tr = (uint32_t *)mem;
     for (int i = 0; i < 4; i++) tr[i] = t[i];
 
@@ -1727,15 +1738,22 @@ static int install_trampoline(void *target, void *wrapper, void **outTramp)
     w[1] = 0xD61F0200u;                 // BR  x16
     *(uint64_t *)(p + 8) = (uint64_t)((uintptr_t)target + 16);
 
-    if (mprotect(mem, 4096, PROT_READ | PROT_EXEC) != 0) {
-        munmap(mem, 4096);
-        return -7;
-    }
+    int r1 = mprotect(mem, 4096, PROT_READ | PROT_EXEC);
+    tt_log(@"hook: mprotect(tramp)=%d", r1);
+    if (r1 != 0) { munmap(mem, 4096); return -7; }
     __builtin___clear_cache((char *)mem, (char *)mem + 32);
 
     // 打目标
     uintptr_t page = (uintptr_t)target & ~(uintptr_t)0xFFF;
-    if (mprotect((void *)page, 0x4000, PROT_READ | PROT_WRITE) != 0) return -4;
+    int r2 = mprotect((void *)page, 0x4000, PROT_READ | PROT_WRITE);
+    tt_log(@"hook: mprotect(text page=%p)=%d", (void *)page, r2);
+    if (r2 != 0) return -4;
+    if (g_dryRun) {
+        tt_log(@"hook: 演练模式，不写目标（可写）");
+        mprotect((void *)page, 0x4000, PROT_READ | PROT_EXEC);
+        *outTramp = NULL;
+        return -9;
+    }
     t[0] = 0x58000050u;
     t[1] = 0xD61F0200u;
     *(uint64_t *)((uint8_t *)target + 8) = (uint64_t)(uintptr_t)wrapper;
@@ -3821,7 +3839,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v30 2026-12-27 autothrow === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v31 2026-12-27 hook dry-run === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
