@@ -2047,6 +2047,7 @@ static UIViewController *g_hostVC = nil;
     UISwitch     *_aimSw;
     UISwitch     *_ghSw;
     UISwitch     *_ghAutoSw;
+    UIView       *_pageHelper;
     UILabel      *_ghLabel;
     NSMutableArray *_pitchBtns;
     NSMutableArray *_yawBtns;
@@ -2302,7 +2303,7 @@ static UIViewController *g_hostVC = nil;
     _nav.backgroundColor = [UIColor colorWithRed:0.075 green:0.082 blue:0.110 alpha:1];
     [_panel addSubview:_nav];
 
-    NSArray *titles = @[@"TrashTalk", @"Cloud", @"Anti-Aim", @"Ragebot"];
+    NSArray *titles = @[@"TrashTalk", @"Cloud", @"Anti-Aim", @"Ragebot", @"Helper"];
     for (int i = 0; i < (int)titles.count; i++) {
         UIButton *t = [UIButton buttonWithType:UIButtonTypeSystem];
         t.frame = CGRectMake(0, i * 38 + 6, navW, 34);
@@ -2694,27 +2695,47 @@ static UIViewController *g_hostVC = nil;
     aiml.font = [UIFont systemFontOfSize:10];
     [_pageRage addSubview:aiml];
 
-    _ghSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 182, 51, 31)];
+
+
+    // --- Helper 页（投掷物助手）---
+    _pageHelper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cw, bodyH - 12)];
+    _pageHelper.hidden = YES;
+    [_content addSubview:_pageHelper];
+
+    UILabel *ht = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, cw, 14)];
+    ht.text = @"GRENADE HELPER";
+    ht.textColor = [UIColor colorWithWhite:0.42 alpha:1];
+    ht.font = [UIFont boldSystemFontOfSize:9];
+    [_pageHelper addSubview:ht];
+
+    _ghSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 22, 51, 31)];
     _ghSw.on = NO;
     _ghSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
     [_ghSw addTarget:self action:@selector(onGhToggle:) forControlEvents:UIControlEventValueChanged];
-    [_pageRage addSubview:_ghSw];
-    _ghAutoSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 222, 51, 31)];
+    [_pageHelper addSubview:_ghSw];
+    _ghAutoSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 62, 51, 31)];
     _ghAutoSw.on = NO;
     _ghAutoSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
     [_ghAutoSw addTarget:self action:@selector(onGhAutoToggle:) forControlEvents:UIControlEventValueChanged];
-    [_pageRage addSubview:_ghAutoSw];
-    UILabel *ghal = [[UILabel alloc] initWithFrame:CGRectMake(56, 228, 170, 18)];
+    [_pageHelper addSubview:_ghAutoSw];
+    UILabel *ghal = [[UILabel alloc] initWithFrame:CGRectMake(56, 68, 170, 18)];
     ghal.text = @"自动对准投掷角";
     ghal.textColor = [UIColor colorWithWhite:0.72 alpha:1];
     ghal.font = [UIFont systemFontOfSize:10];
-    [_pageRage addSubview:ghal];
+    [_pageHelper addSubview:ghal];
 
-    UILabel *ghl = [[UILabel alloc] initWithFrame:CGRectMake(56, 188, 170, 18)];
+    UILabel *ghl = [[UILabel alloc] initWithFrame:CGRectMake(56, 28, 170, 18)];
     ghl.text = @"投掷物助手";
     ghl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
     ghl.font = [UIFont systemFontOfSize:10];
-    [_pageRage addSubview:ghl];
+    [_pageHelper addSubview:ghl];
+
+    UILabel *hh = [[UILabel alloc] initWithFrame:CGRectMake(0, 110, cw, 70)];
+    hh.numberOfLines = 4;
+    hh.textColor = [UIColor colorWithWhite:0.45 alpha:1];
+    hh.font = [UIFont systemFontOfSize:9];
+    hh.text = @"内置 310 个点位，按当前地图与手上投掷物自动筛选。\n偏差<3 单位时自动把视角对准投掷角。\n自动跳投需要输入注入，暂未实现。";
+    [_pageHelper addSubview:hh];
 
     // --- 装饰占位页 ---
     _pageEmpty = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cw, bodyH - 12)];
@@ -3359,6 +3380,8 @@ static UIViewController *g_hostVC = nil;
     _pageEmpty.hidden = YES;
     _pageVisuals.hidden = YES;
     _pageMisc.hidden = YES;
+    _pageRage.hidden = YES;
+    _pageHelper.hidden = YES;
 
     if (tag == 0) {
         _pageMain.hidden = NO; _tab = 0;
@@ -3366,6 +3389,8 @@ static UIViewController *g_hostVC = nil;
         _pageMisc.hidden = NO; _tab = 2;
     } else if (tag == 3) {
         _pageRage.hidden = NO; _tab = 3;
+    } else if (tag == 4) {
+        _pageHelper.hidden = NO; _tab = 4;
     } else if (tag == 1) {
         _pageCloud.hidden = NO; _tab = 1;
         NSString *u = [[NSUserDefaults standardUserDefaults] stringForKey:@"tt_cloud_url"];
@@ -3381,7 +3406,7 @@ static UIViewController *g_hostVC = nil;
             [t setTitleColor:[UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1] forState:UIControlStateNormal];
         } else {
             t.backgroundColor = [UIColor clearColor];
-            [t setTitleColor:[UIColor colorWithWhite:(i < 3 ? 0.85 : 0.34) alpha:1] forState:UIControlStateNormal];
+            [t setTitleColor:[UIColor colorWithWhite:0.85 alpha:1] forState:UIControlStateNormal];
         }
     }
 }
@@ -3714,7 +3739,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v27 2026-12-27 grenade filter === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v28 2026-12-27 helper tab === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
