@@ -1150,6 +1150,14 @@ static void gh_update(void)
         if (!hit) tt_log(@"gh: pass%d 无匹配（kind=%s map=%s）", pass, kind ? kind : "-", g_gh_map[0] ? g_gh_map : "-");
     }
     g_gh_dist = best;
+    static double lastThrow = 0;
+    double nowt = [NSDate date].timeIntervalSince1970;
+    if (hit && best < 0.6f && g_gh_autoThrow && g_fireOk && (nowt - lastThrow) > 1.5) {
+        lastThrow = nowt;
+        g_gh_releaseFrames = 12;                    // 松手 ~0.2s，让游戏完成投掷
+        tt_log(@"autothrow: 触发 %s dist=%.2f", hit->name, best);
+    }
+    if (g_gh_releaseFrames > 0) g_gh_releaseFrames--;
     if (hit && best < 1.0f && g_gh_auto) {          // 站到点位：自动把视角对准该点位
         ensure_cam_move();
         if (g_camMove) {
@@ -1166,6 +1174,39 @@ static void gh_update(void)
              hit->name, best, hit->pitch, hit->yaw, hit->weapon,
              (hit->move[0] && strcmp(hit->move, "left") != 0) ? hit->move : "",
              best < 1.0f ? "  ★就位" : "");
+}
+
+
+// ============================================================
+// 自动投掷：钩 GrenadeController::IsFirePressed，到点强制返回“已松手”
+// ============================================================
+static void *cGrenadeCtl = NULL;
+static void *g_fireTramp = NULL;
+static int   g_fireOk = 0, g_fireTried = 0;
+static int   g_gh_releaseFrames = 0;      // >0 时强制松手
+static int   g_gh_autoThrow = 0;
+
+static int fire_pressed_probe(void *self, void *m)
+{
+    int r = 0;
+    if (g_fireTramp) r = ((int (*)(void *, void *))g_fireTramp)(self, m);
+    if (g_gh_releaseFrames > 0) return 0;      // 强制“已松手” → 游戏执行投掷
+    return r;
+}
+
+static void try_fire_hook(void)
+{
+    if (g_fireOk || g_fireTried >= 6) return;
+    g_fireTried++;
+    if (!cGrenadeCtl) cGrenadeCtl = cls(@"ScarletWork.Game.Grenades", @"GrenadeController");
+    if (!cGrenadeCtl) { tt_log(@"firehook: 无 GrenadeController"); return; }
+    void *mi = p_method_find(cGrenadeCtl, "IsFirePressed", 0);
+    if (!mi) { tt_log(@"firehook: 无 IsFirePressed"); return; }
+    void *fp = method_native(mi);
+    if (!fp) { tt_log(@"firehook: native=0"); return; }
+    int rc = install_trampoline(fp, (void *)fire_pressed_probe, &g_fireTramp);
+    tt_log(@"firehook: target=%p rc=%d", fp, rc);
+    if (rc == 0) g_fireOk = 1;
 }
 
 static void aa_apply(void);
@@ -1626,6 +1667,7 @@ static void aa_try_hook(void)
     capture_unity_image();
     dump_methods();
     try_shoot_hook();
+    try_fire_hook();
     if (!g_unityHdr) { tt_log(@"hook: 找不到 UnityFramework 镜像"); return; }
     if (!cNetBody) { tt_log(@"hook: 无 NetBody 类"); return; }
 
@@ -2075,6 +2117,7 @@ static UIViewController *g_hostVC = nil;
     UISwitch     *_aimSw;
     UISwitch     *_ghSw;
     UISwitch     *_ghAutoSw;
+    UISwitch     *_ghThrowSw;
     UIView       *_pageHelper;
     UILabel      *_ghLabel;
     NSMutableArray *_pitchBtns;
@@ -2123,6 +2166,7 @@ static UIViewController *g_hostVC = nil;
 - (void)onAimToggle:(UISwitch *)sw;
 - (void)onGhToggle:(UISwitch *)sw;
 - (void)onGhAutoToggle:(UISwitch *)sw;
+- (void)onGhThrowToggle:(UISwitch *)sw;
 
 - (void)onRfToggle:(UISwitch *)sw;
 
@@ -2758,7 +2802,7 @@ static UIViewController *g_hostVC = nil;
     ghl.font = [UIFont systemFontOfSize:10];
     [_pageHelper addSubview:ghl];
 
-    UILabel *hh = [[UILabel alloc] initWithFrame:CGRectMake(0, 110, cw, 70)];
+    UILabel *hh = [[UILabel alloc] initWithFrame:CGRectMake(0, 150, cw, 70)];
     hh.numberOfLines = 4;
     hh.textColor = [UIColor colorWithWhite:0.45 alpha:1];
     hh.font = [UIFont systemFontOfSize:9];
@@ -3311,6 +3355,13 @@ static UIViewController *g_hostVC = nil;
     tt_log(@"ui unlock=%d", on);
 }
 
+- (void)onGhThrowToggle:(UISwitch *)sw
+{
+    g_gh_autoThrow = sw.on ? 1 : 0;
+    tt_log(@"autothrow=%d", g_gh_autoThrow);
+    if (g_gh_autoThrow) try_fire_hook();
+}
+
 - (void)onGhAutoToggle:(UISwitch *)sw
 {
     g_gh_auto = sw.on ? 1 : 0;
@@ -3723,6 +3774,7 @@ static void engine_probe(void)
     capture_unity_image();
     dump_methods();
     try_shoot_hook();
+    try_fire_hook();
     tt_log(@"__TEXT check hdr=%p", g_unityHdr);
     tt_log(@"classes ok Chat=%p Net=%p Player=%p Feed=%p Stat=%p",
            cChatManager, cPhotonNetwork, cPlayer, cKillFeedView, cPlayerStatistic);
@@ -3767,7 +3819,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v29 2026-12-27 gh calibrate === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v30 2026-12-27 autothrow === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
