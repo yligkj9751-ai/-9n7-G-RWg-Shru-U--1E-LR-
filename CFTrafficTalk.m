@@ -1001,18 +1001,6 @@ static void *g_fireTramp = NULL;
 static int   g_fireOk = 0, g_fireTried = 0;
 static int   g_gh_releaseFrames = 0;
 static int   g_gh_autoThrow = 0;
-static void try_fire_hook(void)
-{
-    if (g_fireOk || g_fireTried >= 6) return;
-    g_fireTried++;
-    if (!cGrenadeCtl) cGrenadeCtl = cls(@"ScarletWork.Game.Grenades", @"GrenadeController");
-    if (!cGrenadeCtl) { tt_log(@"firehook: 无 GrenadeController"); return; }
-    void *mi = p_method_find(cGrenadeCtl, "IsFirePressed", 0);
-    if (!mi) { tt_log(@"firehook: 无 IsFirePressed"); return; }
-    int rc = install_ptr_hook(mi, (void *)fire_pressed_probe, &g_fireTramp);
-    tt_log(@"firehook: mi=%p rc=%d", mi, rc);
-    if (rc == 0) g_fireOk = 1;
-}
 
 // 当前房间名（如 de_mirage / mirage）→ 只取地图部分
 static void gh_get_map(char out[32])
@@ -1044,35 +1032,6 @@ static void gh_get_map(char out[32])
     char *u = strrchr(out, '_');
     if (u && u != out + 2) { /* 保留 de_xxx 本体 */ }
 }
-
-
-static const char *gh_weapon_kind(void)
-{
-    static const char *kinds[] = { "smoke", "molotov", "flash", "hegrenade", "grenade" };
-    static int logged = 0;
-    void *pc = local_controller();
-    if (!pc) return NULL;
-    void *k = p_object_get_class ? p_object_get_class(pc) : cPlayerController;
-    if (!k) return NULL;
-    void *arms = obj_field(pc, k, @"_armsController");
-    if (!arms) { if (!logged) { logged = 1; tt_log(@"gh: 无 _armsController"); } return NULL; }
-    void *ak = p_object_get_class ? p_object_get_class(arms) : NULL;
-    if (!ak) return NULL;
-    void *mw = method_inherited(ak, "get_MainWeapon", 0);
-    if (!mw) { if (!logged) { logged = 1; tt_log(@"gh: 无 get_MainWeapon"); } return NULL; }
-    void *exc = NULL;
-    void *w = p_invoke(mw, arms, NULL, &exc);
-    if (exc || !w) return NULL;
-    void *wk = p_object_get_class ? p_object_get_class(w) : NULL;
-    const char *cn = (wk && p_class_name) ? p_class_name(wk) : NULL;
-    if (!logged) { logged = 1; tt_log(@"gh: weapon class=%s", cn ? cn : "?"); }
-    if (!cn) return NULL;
-    for (int i = 0; i < 5; i++) {
-        if (strcasestr(cn, kinds[i])) return kinds[i];
-    }
-    return NULL;
-}
-
 static void gh_update(void)
 {
     if (!g_gh_on) return;
@@ -1153,6 +1112,35 @@ static void gh_update(void)
 }
 
 
+static const char *gh_weapon_kind(void)
+{
+    static const char *kinds[] = { "smoke", "molotov", "flash", "hegrenade", "grenade" };
+    static int logged = 0;
+    void *pc = local_controller();
+    if (!pc) return NULL;
+    void *k = p_object_get_class ? p_object_get_class(pc) : cPlayerController;
+    if (!k) return NULL;
+    void *arms = obj_field(pc, k, @"_armsController");
+    if (!arms) { if (!logged) { logged = 1; tt_log(@"gh: 无 _armsController"); } return NULL; }
+    void *ak = p_object_get_class ? p_object_get_class(arms) : NULL;
+    if (!ak) return NULL;
+    void *mw = method_inherited(ak, "get_MainWeapon", 0);
+    if (!mw) { if (!logged) { logged = 1; tt_log(@"gh: 无 get_MainWeapon"); } return NULL; }
+    void *exc = NULL;
+    void *w = p_invoke(mw, arms, NULL, &exc);
+    if (exc || !w) return NULL;
+    void *wk = p_object_get_class ? p_object_get_class(w) : NULL;
+    const char *cn = (wk && p_class_name) ? p_class_name(wk) : NULL;
+    if (!logged) { logged = 1; tt_log(@"gh: weapon class=%s", cn ? cn : "?"); }
+    if (!cn) return NULL;
+    for (int i = 0; i < 5; i++) {
+        if (strcasestr(cn, kinds[i])) return kinds[i];
+    }
+    return NULL;
+}
+
+
+
 // ============================================================
 // 自动投掷：钩 GrenadeController::IsFirePressed，到点强制返回“已松手”
 // ============================================================
@@ -1163,6 +1151,19 @@ static int fire_pressed_probe(void *self, void *m)
     if (g_fireTramp) r = ((int (*)(void *, void *))g_fireTramp)(self, m);
     if (g_gh_releaseFrames > 0) return 0;      // 强制“已松手” → 游戏执行投掷
     return r;
+}
+
+static void try_fire_hook(void)
+{
+    if (g_fireOk || g_fireTried >= 6) return;
+    g_fireTried++;
+    if (!cGrenadeCtl) cGrenadeCtl = cls(@"ScarletWork.Game.Grenades", @"GrenadeController");
+    if (!cGrenadeCtl) { tt_log(@"firehook: 无 GrenadeController"); return; }
+    void *mi = p_method_find(cGrenadeCtl, "IsFirePressed", 0);
+    if (!mi) { tt_log(@"firehook: 无 IsFirePressed"); return; }
+    int rc = install_ptr_hook(mi, (void *)fire_pressed_probe, &g_fireTramp);
+    tt_log(@"firehook: mi=%p rc=%d", mi, rc);
+    if (rc == 0) g_fireOk = 1;
 }
 
 
