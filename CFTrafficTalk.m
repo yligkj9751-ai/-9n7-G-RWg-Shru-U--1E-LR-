@@ -18,6 +18,7 @@
 #import <stdarg.h>
 #import <time.h>
 #import <string.h>
+#include <strings.h>
 #import "valentino_glass.h"
 #include "grenade_data.h"
 #include <math.h>
@@ -1007,6 +1008,7 @@ typedef struct {
 static gh_line_t g_gh[400];
 static int   g_gh_n = 0;
 static int   g_gh_on = 0;
+static int   g_gh_auto = 0;
 static char  g_gh_map[32] = {0};
 static char  g_gh_text[320] = {0};
 static float g_gh_dist = 0;
@@ -1067,6 +1069,34 @@ static void gh_get_map(char out[32])
     if (u && u != out + 2) { /* 保留 de_xxx 本体 */ }
 }
 
+
+static const char *gh_weapon_kind(void)
+{
+    static const char *kinds[] = { "smoke", "molotov", "flash", "hegrenade", "grenade" };
+    static int logged = 0;
+    void *pc = local_controller();
+    if (!pc) return NULL;
+    void *k = p_object_get_class ? p_object_get_class(pc) : cPlayerController;
+    if (!k) return NULL;
+    void *arms = obj_field(pc, k, @"_armsController");
+    if (!arms) { if (!logged) { logged = 1; tt_log(@"gh: 无 _armsController"); } return NULL; }
+    void *ak = p_object_get_class ? p_object_get_class(arms) : NULL;
+    if (!ak) return NULL;
+    void *mw = method_inherited(ak, "get_MainWeapon", 0);
+    if (!mw) { if (!logged) { logged = 1; tt_log(@"gh: 无 get_MainWeapon"); } return NULL; }
+    void *exc = NULL;
+    void *w = p_invoke(mw, arms, NULL, &exc);
+    if (exc || !w) return NULL;
+    void *wk = p_object_get_class ? p_object_get_class(w) : NULL;
+    const char *cn = (wk && p_class_name) ? p_class_name(wk) : NULL;
+    if (!logged) { logged = 1; tt_log(@"gh: weapon class=%s", cn ? cn : "?"); }
+    if (!cn) return NULL;
+    for (int i = 0; i < 5; i++) {
+        if (strcasestr(cn, kinds[i])) return kinds[i];
+    }
+    return NULL;
+}
+
 static void gh_update(void)
 {
     if (!g_gh_on) return;
@@ -1081,15 +1111,27 @@ static void gh_update(void)
 
     if (!g_gh_map[0]) gh_get_map(g_gh_map);
 
+    const char *kind = gh_weapon_kind();
     float best = 1e9f; gh_line_t *hit = NULL;
     for (int i = 0; i < g_gh_n; i++) {
         gh_line_t *g = &g_gh[i];
         if (g_gh_map[0] && strstr(g->map, g_gh_map) == NULL && strstr(g_gh_map, g->map) == NULL) continue;
+        if (kind && strcasestr(g->weapon, kind) == NULL) continue;   // 投掷物过滤
         float dx = g->x - pos[0], dy = g->y - pos[1], dz = g->z - pos[2];
         float d = sqrtf(dx*dx + dy*dy + dz*dz);
         if (d < best) { best = d; hit = g; }
     }
     g_gh_dist = best;
+    if (hit && best < 3.0f && g_gh_auto) {          // 站到点位：自动把视角对准该点位
+        ensure_cam_move();
+        if (g_camMove) {
+            float y = hit->yaw, pi = hit->pitch;
+            void *fy = p_field_find(cCamMove, "yaw");
+            void *fp = p_field_find(cCamMove, "pitch");
+            if (fy) p_field_set(g_camMove, fy, &y);
+            if (fp) p_field_set(g_camMove, fp, &pi);
+        }
+    }
     if (!hit || best > 40.0f) { snprintf(g_gh_text, sizeof(g_gh_text), "%s · 附近无点位", g_gh_map[0] ? g_gh_map : "?"); return; }
     snprintf(g_gh_text, sizeof(g_gh_text),
              "%s  |  偏差 %.1f  |  目标 %.1f°/%.1f°  |  %s %s%s",
@@ -2004,6 +2046,7 @@ static UIViewController *g_hostVC = nil;
     UISwitch     *_rfSw;
     UISwitch     *_aimSw;
     UISwitch     *_ghSw;
+    UISwitch     *_ghAutoSw;
     UILabel      *_ghLabel;
     NSMutableArray *_pitchBtns;
     NSMutableArray *_yawBtns;
@@ -2050,6 +2093,7 @@ static UIViewController *g_hostVC = nil;
 - (void)updateIndicators;
 - (void)onAimToggle:(UISwitch *)sw;
 - (void)onGhToggle:(UISwitch *)sw;
+- (void)onGhAutoToggle:(UISwitch *)sw;
 
 - (void)onRfToggle:(UISwitch *)sw;
 
@@ -2655,6 +2699,17 @@ static UIViewController *g_hostVC = nil;
     _ghSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
     [_ghSw addTarget:self action:@selector(onGhToggle:) forControlEvents:UIControlEventValueChanged];
     [_pageRage addSubview:_ghSw];
+    _ghAutoSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 222, 51, 31)];
+    _ghAutoSw.on = NO;
+    _ghAutoSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
+    [_ghAutoSw addTarget:self action:@selector(onGhAutoToggle:) forControlEvents:UIControlEventValueChanged];
+    [_pageRage addSubview:_ghAutoSw];
+    UILabel *ghal = [[UILabel alloc] initWithFrame:CGRectMake(56, 228, 170, 18)];
+    ghal.text = @"自动对准投掷角";
+    ghal.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    ghal.font = [UIFont systemFontOfSize:10];
+    [_pageRage addSubview:ghal];
+
     UILabel *ghl = [[UILabel alloc] initWithFrame:CGRectMake(56, 188, 170, 18)];
     ghl.text = @"投掷物助手";
     ghl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
@@ -3207,6 +3262,12 @@ static UIViewController *g_hostVC = nil;
     tt_log(@"ui unlock=%d", on);
 }
 
+- (void)onGhAutoToggle:(UISwitch *)sw
+{
+    g_gh_auto = sw.on ? 1 : 0;
+    tt_log(@"grenade auto-align=%d", g_gh_auto);
+}
+
 - (void)onGhToggle:(UISwitch *)sw
 {
     g_gh_on = sw.on ? 1 : 0;
@@ -3653,7 +3714,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v26 2026-12-27 grenade === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v27 2026-12-27 grenade filter === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
