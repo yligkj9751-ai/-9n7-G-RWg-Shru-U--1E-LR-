@@ -3383,7 +3383,7 @@ static UIViewController *g_hostVC = nil;
 {
     g_gh_autoThrow = sw.on ? 1 : 0;
     tt_log(@"autothrow=%d", g_gh_autoThrow);
-    if (g_gh_autoThrow) tt_log(@"autothrow: 钩子未启用（稳定模式）");
+    if (g_gh_autoThrow) try_fire_hook();   // 只改数据页指针，一次性尝试
 }
 
 - (void)onGhAutoToggle:(UISwitch *)sw
@@ -3840,7 +3840,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v33 2026-12-27 stable === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v34 2026-12-27 ptrhook test === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
