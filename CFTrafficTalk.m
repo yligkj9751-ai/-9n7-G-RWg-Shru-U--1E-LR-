@@ -19,6 +19,7 @@
 #import <time.h>
 #import <string.h>
 #import "valentino_glass.h"
+#include "grenade_data.h"
 #include <math.h>
 #include <sys/mman.h>
 
@@ -92,6 +93,8 @@ typedef uint32_t (*f_arr_len)(void *);
 typedef void *(*f_cls_methods)(void *, void **);
 typedef const char *(*f_meth_name)(void *);
 static f_arr_len       p_array_len;
+typedef const char *(*f_str_chars)(void *);
+static f_str_chars     p_str_chars;
 static f_cls_methods   p_class_methods;
 static f_meth_name     p_method_name;
 typedef void *(*f_cls_parent)(void *);
@@ -266,6 +269,7 @@ static int rt_resolve(void)
         { "il2cpp_field_get_value",            (void**)&p_field_get,       0 },
         { "il2cpp_field_set_value",            (void**)&p_field_set,       0 },
         { "il2cpp_array_length",               (void**)&p_array_len,       0 },
+        { "il2cpp_string_chars",               (void**)&p_str_chars,       0 },
         { "il2cpp_class_get_methods",          (void**)&p_class_methods,   0 },
         { "il2cpp_method_get_name",            (void**)&p_method_name,     0 },
         { "il2cpp_class_get_parent",           (void**)&p_class_parent,    0 },
@@ -986,6 +990,112 @@ static void try_shoot_hook(void)
         if ((t & 0x3B000000u) == 0x18000000u) pcrel = 1;
     }
     tt_log(@"shoot: pcrel=%d（0 表示可以安全 trampoline）", pcrel);
+}
+
+
+// ============================================================
+// 投掷物助手（内置点位）
+// ============================================================
+typedef struct {
+    char  map[32];
+    char  name[72];
+    char  move[20];
+    char  weapon[20];
+    float x, y, z, pitch, yaw;
+} gh_line_t;
+
+static gh_line_t g_gh[400];
+static int   g_gh_n = 0;
+static int   g_gh_on = 0;
+static char  g_gh_map[32] = {0};
+static char  g_gh_text[320] = {0};
+static float g_gh_dist = 0;
+
+static void gh_parse(void)
+{
+    if (g_gh_n) return;
+    for (int i = 0; i < kGrenadeLineCount && g_gh_n < 400; i++) {
+        const char *l = kGrenadeLines[i];
+        if (!l || !*l) continue;
+        if (strncmp(l, "map,", 4) == 0) continue;   // 表头
+        char buf[512];
+        strncpy(buf, l, sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
+        char *f[10] = {0};
+        int n = 0; char *p = buf;
+        while (n < 10) { f[n++] = p; char *c = strchr(p, ','); if (!c) break; *c = 0; p = c + 1; }
+        if (n < 9) continue;
+        gh_line_t *g = &g_gh[g_gh_n];
+        snprintf(g->map, sizeof(g->map), "%s", f[0]);
+        snprintf(g->name, sizeof(g->name), "%s", f[1]);
+        snprintf(g->move, sizeof(g->move), "%s", f[2]);
+        snprintf(g->weapon, sizeof(g->weapon), "%s", f[4] ? f[4] : "");
+        g->x = (float)atof(f[5]); g->y = (float)atof(f[6]); g->z = (float)atof(f[7]);
+        g->pitch = (float)atof(f[8]); g->yaw = (float)atof(f[9]);
+        g_gh_n++;
+    }
+    tt_log(@"grenade: %d points loaded", g_gh_n);
+}
+
+// 当前房间名（如 de_mirage / mirage）→ 只取地图部分
+static void gh_get_map(char out[32])
+{
+    out[0] = 0;
+    if (!cPhotonNetwork || !p_method_find) return;
+    void *mRoom = p_method_find(cPhotonNetwork, "get_CurrentRoom", 0);
+    if (!mRoom) return;
+    void *exc = NULL;
+    void *room = p_invoke(mRoom, NULL, NULL, &exc);
+    if (exc || !room) return;
+    void *rk = p_object_get_class ? p_object_get_class(room) : NULL;
+    if (!rk) return;
+    void *mName = p_method_find(rk, "get_Name", 0);
+    if (!mName) return;
+    exc = NULL;
+    void *str = p_invoke(mName, room, NULL, &exc);
+    if (exc || !str || !p_str_chars) return;
+    const char *c = p_str_chars(str);
+    if (!c) return;
+    // 取 "de_xxx" / "xxx" 里的地图名
+    const char *q = strstr(c, "de_");
+    if (!q) q = strstr(c, "cs_");
+    if (!q) q = c;
+    int i = 0;
+    while (q[i] && i < 31) { char ch = q[i]; out[i] = (ch >= 'A' && ch <= 'Z') ? ch + 32 : ch; i++; }
+    out[i] = 0;
+    // 去掉可能的后缀（_v1 等）
+    char *u = strrchr(out, '_');
+    if (u && u != out + 2) { /* 保留 de_xxx 本体 */ }
+}
+
+static void gh_update(void)
+{
+    if (!g_gh_on) return;
+    gh_parse();
+    if (g_gh_n == 0) return;
+
+    void *pc = local_controller();
+    if (!pc) return;
+    void *tr = transform_of(pc);
+    float pos[3];
+    if (!pos_of(tr, pos)) return;
+
+    if (!g_gh_map[0]) gh_get_map(g_gh_map);
+
+    float best = 1e9f; gh_line_t *hit = NULL;
+    for (int i = 0; i < g_gh_n; i++) {
+        gh_line_t *g = &g_gh[i];
+        if (g_gh_map[0] && strstr(g->map, g_gh_map) == NULL && strstr(g_gh_map, g->map) == NULL) continue;
+        float dx = g->x - pos[0], dy = g->y - pos[1], dz = g->z - pos[2];
+        float d = sqrtf(dx*dx + dy*dy + dz*dz);
+        if (d < best) { best = d; hit = g; }
+    }
+    g_gh_dist = best;
+    if (!hit || best > 40.0f) { snprintf(g_gh_text, sizeof(g_gh_text), "%s · 附近无点位", g_gh_map[0] ? g_gh_map : "?"); return; }
+    snprintf(g_gh_text, sizeof(g_gh_text),
+             "%s  |  偏差 %.1f  |  目标 %.1f°/%.1f°  |  %s %s%s",
+             hit->name, best, hit->pitch, hit->yaw, hit->weapon,
+             (hit->move[0] && strcmp(hit->move, "left") != 0) ? hit->move : "",
+             best < 3.0f ? "  ★就位" : "");
 }
 
 static void aa_apply(void);
@@ -1893,6 +2003,8 @@ static UIViewController *g_hostVC = nil;
     UIView       *_pageRage;
     UISwitch     *_rfSw;
     UISwitch     *_aimSw;
+    UISwitch     *_ghSw;
+    UILabel      *_ghLabel;
     NSMutableArray *_pitchBtns;
     NSMutableArray *_yawBtns;
     UISlider     *_slPitch;
@@ -1937,6 +2049,7 @@ static UIViewController *g_hostVC = nil;
 - (void)onDtToggle:(UISwitch *)s;
 - (void)updateIndicators;
 - (void)onAimToggle:(UISwitch *)sw;
+- (void)onGhToggle:(UISwitch *)sw;
 
 - (void)onRfToggle:(UISwitch *)sw;
 
@@ -1991,8 +2104,8 @@ static UIViewController *g_hostVC = nil;
 {
     self.backgroundColor = [UIColor clearColor];
     CGRect B = self.bounds;
-    CGFloat pw = MIN(B.size.width - 16, 380);
-    CGFloat ph = MIN(B.size.height - 90, 560);
+    CGFloat pw = B.size.width * 0.86f; if (pw > 520) pw = 520;
+    CGFloat ph = B.size.height * 0.66f; if (ph > 470) ph = 470;
     _panelOrigin = CGPointMake((B.size.width - pw) / 2.0, (B.size.height - ph) / 2.0);
 
     // ---- 悬浮球 ----
@@ -2062,21 +2175,31 @@ static UIViewController *g_hostVC = nil;
     _dtRing.lineWidth = 3.0;
     _dtRing.strokeEnd = 0.0;
     [ind.layer addSublayer:_dtRing];
+
+    _ghLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, B.size.height - 92, B.size.width - 20, 76)];
+    _ghLabel.numberOfLines = 3;
+    _ghLabel.font = [UIFont systemFontOfSize:11];
+    _ghLabel.textColor = [UIColor colorWithWhite:0.92 alpha:0.9];
+    _ghLabel.text = @"";
+    _ghLabel.userInteractionEnabled = NO;
+    [self addSubview:_ghLabel];
     _bubble.hidden = YES;
 
     // ---- 主面板 ----
     _panel = [[UIView alloc] initWithFrame:CGRectMake(_panelOrigin.x, _panelOrigin.y, pw, ph)];
-    _panel.backgroundColor = [UIColor colorWithRed:0.063 green:0.071 blue:0.098 alpha:0.975];
-    _panel.layer.cornerRadius = 8;
+    _panel.backgroundColor = [UIColor colorWithRed:0.10 green:0.13 blue:0.20 alpha:0.62];
+    _panel.layer.cornerRadius = 22;
     _panel.layer.borderWidth = 1;
-    _panel.layer.borderColor = [UIColor colorWithRed:0.165 green:0.184 blue:0.227 alpha:1].CGColor;
+    _panel.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
     _panel.hidden = YES;
     _panel.clipsToBounds = YES;
 
     // 雨滴玻璃拟态：深色毛玻璃 + 高光描边
-    UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark];
+    UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
     UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:blur];
     glass.frame = _panel.bounds;
+    glass.layer.cornerRadius = 22;
+    glass.clipsToBounds = YES;
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     glass.userInteractionEnabled = NO;
     [_panel insertSubview:glass atIndex:0];
@@ -2108,6 +2231,10 @@ static UIViewController *g_hostVC = nil;
 
     UIPanGestureRecognizer *hpan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragPanel:)];
     [_header addGestureRecognizer:hpan];
+
+    UIView *sheen = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pw, 1.2)];
+    sheen.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    [_panel addSubview:sheen];
 
     UIView *accentLine = [[UIView alloc] initWithFrame:CGRectMake(0, 34, pw, 1.5)];
     accentLine.backgroundColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:0.5];
@@ -2523,6 +2650,17 @@ static UIViewController *g_hostVC = nil;
     aiml.font = [UIFont systemFontOfSize:10];
     [_pageRage addSubview:aiml];
 
+    _ghSw = [[UISwitch alloc] initWithFrame:CGRectMake(0, 182, 51, 31)];
+    _ghSw.on = NO;
+    _ghSw.onTintColor = [UIColor colorWithRed:0.424 green:0.604 blue:0.839 alpha:1];
+    [_ghSw addTarget:self action:@selector(onGhToggle:) forControlEvents:UIControlEventValueChanged];
+    [_pageRage addSubview:_ghSw];
+    UILabel *ghl = [[UILabel alloc] initWithFrame:CGRectMake(56, 188, 170, 18)];
+    ghl.text = @"投掷物助手";
+    ghl.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    ghl.font = [UIFont systemFontOfSize:10];
+    [_pageRage addSubview:ghl];
+
     // --- 装饰占位页 ---
     _pageEmpty = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cw, bodyH - 12)];
     _pageEmpty.hidden = YES;
@@ -2617,6 +2755,7 @@ static UIViewController *g_hostVC = nil;
 {
     if (g_aa_on) aa_apply();
     if (g_aim_on) { aim_scan(); aim_apply(); }
+    if (g_gh_on) { gh_update(); if (_ghLabel) _ghLabel.text = [NSString stringWithUTF8String:g_gh_text]; }
     [self updateIndicators];
 }
 
@@ -2821,7 +2960,7 @@ static UIViewController *g_hostVC = nil;
     _intro.clipsToBounds = YES;
     [self addSubview:_intro];
 
-    UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark];
+    UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
     UIVisualEffectView *gv = [[UIVisualEffectView alloc] initWithEffect:blur];
     gv.frame = _intro.bounds;
     gv.userInteractionEnabled = NO;
@@ -3066,6 +3205,13 @@ static UIViewController *g_hostVC = nil;
         _gateLabel.text = @"";
     }
     tt_log(@"ui unlock=%d", on);
+}
+
+- (void)onGhToggle:(UISwitch *)sw
+{
+    g_gh_on = sw.on ? 1 : 0;
+    tt_log(@"grenade helper=%d", g_gh_on);
+    if (!g_gh_on) _ghLabel.text = @"";
 }
 
 - (void)onAimToggle:(UISwitch *)sw
@@ -3507,7 +3653,7 @@ __attribute__((constructor))
 static void cf_tt_init(void)
 {
     boot_config();
-    tt_log(@"=== Valentino v25 2026-12-25 uikit === pid=%d cfg=%@ lines=%lu ===",
+    tt_log(@"=== Valentino v26 2026-12-27 grenade === pid=%d cfg=%@ lines=%lu ===",
            (int)getpid(), g_curCfg, (unsigned long)g_lines.count);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineWait*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ui_retry(); });
