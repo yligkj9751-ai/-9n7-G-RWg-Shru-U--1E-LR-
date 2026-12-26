@@ -994,6 +994,13 @@ static void try_shoot_hook(void)
 }
 
 
+static void *cGrenadeCtl = NULL;
+static void *g_fireTramp = NULL;
+static int   g_fireOk = 0, g_fireTried = 0;
+static int   g_gh_releaseFrames = 0;
+static int   g_gh_autoThrow = 0;
+static void try_fire_hook(void);
+
 // ============================================================
 // 投掷物助手（内置点位）
 // ============================================================
