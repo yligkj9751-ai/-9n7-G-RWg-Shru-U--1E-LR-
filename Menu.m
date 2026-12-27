@@ -64,9 +64,30 @@ static void StyleGlassCard(UIView *v, CGFloat radius, CGFloat fillAlpha) {
     v.layer.borderWidth = 1;
     v.layer.borderColor = GlassStroke(0.16).CGColor;
 }
-static void SpringTo(void (^anim)(void)) {
-    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.82
-          initialSpringVelocity:0.6 options:UIViewAnimationOptionCurveEaseOut
+// Spring model from SpringMotion.cpp: omega = 2pi/response,
+// stiffness = omega^2, damping = 2*zeta*omega (mass = 1).
+static void LGSpring(UIView *v, CGFloat response, CGFloat zeta,
+                     CGAffineTransform from, CGFloat fromAlpha) {
+    CGFloat w = 2 * M_PI / MAX(response, 0.02);
+    CASpringAnimation *t = [CASpringAnimation animationWithKeyPath:@"transform"];
+    t.mass = 1; t.stiffness = w * w; t.damping = 2 * zeta * w;
+    t.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(from)];
+    t.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    t.duration = t.settlingDuration;
+    [v.layer addAnimation:t forKey:@"lgTransform"];
+    if (fromAlpha < 1) {
+        CASpringAnimation *o = [CASpringAnimation animationWithKeyPath:@"opacity"];
+        o.mass = 1; o.stiffness = w * w; o.damping = 2 * zeta * w;
+        o.fromValue = @(fromAlpha); o.toValue = @1;
+        o.duration = o.settlingDuration;
+        [v.layer addAnimation:o forKey:@"lgOpacity"];
+    }
+    v.transform = CGAffineTransformIdentity;
+    v.alpha = 1;
+}
+static void SpringTo(void (^anim)(void)) { // default SpringOptions{0.30, 0.75}
+    [UIView animateWithDuration:0.55 delay:0 usingSpringWithDamping:0.75
+          initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut
                      animations:anim completion:nil];
 }
 static NSArray<NSString *> *WeaponNames(void) {
@@ -288,13 +309,19 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     self.selectedTab = sender.tag;
     [self closePopup];
     self.contentView.contentOffset = CGPointZero;
-    [self rebuildContent];
-    self.contentView.transform = CGAffineTransformMakeTranslation(0, dir * 600);
-    self.contentView.alpha = 0;
-    SpringTo(^{
-        self.contentView.transform = CGAffineTransformIdentity;
-        self.contentView.alpha = 1;
-    });
+    [UIView animateWithDuration:0.11 delay:0
+                        options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        self.contentView.alpha = 0;
+        self.contentView.transform = CGAffineTransformMakeTranslation(0, dir * 14);
+    } completion:^(BOOL done) {
+        [self rebuildContent];
+        self.contentView.transform = CGAffineTransformMakeTranslation(0, dir * 14);
+        [UIView animateWithDuration:0.11 delay:0
+                            options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.contentView.alpha = 1;
+            self.contentView.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }];
 }
 
 // ---------- helpers ----------
@@ -362,9 +389,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     [pop.layer addSublayer:EdgeHighlight(pop.bounds, 18)];
     [self addSubview:pop];
     self.popup = pop;
-    pop.transform = CGAffineTransformMakeScale(0.94, 0.94);
-    pop.alpha = 0;
-    SpringTo(^{ pop.transform = CGAffineTransformIdentity; pop.alpha = 1; });
+    LGSpring(pop, 0.42, 0.52, CGAffineTransformMakeScale(0.78, 0.78), 0);
     return pop;
 }
 - (CGPoint)popupPointFor:(UIView *)sender {
@@ -419,10 +444,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         if ([sub.accessibilityIdentifier isEqualToString:@"aimbox"]) {
             sub.transform = CGAffineTransformMakeTranslation(0, dir * 600);
             sub.alpha = 0;
-            SpringTo(^{
-                sub.transform = CGAffineTransformIdentity;
-                sub.alpha = 1;
-            });
+            LGSpring(sub, 0.30, 0.75, sub.transform, 0);
         }
     }
 }
@@ -436,10 +458,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         if ([sub.accessibilityIdentifier isEqualToString:@"slidebox"]) {
             sub.transform = CGAffineTransformMakeTranslation(dir * 600, 0);
             sub.alpha = 0;
-            SpringTo(^{
-                sub.transform = CGAffineTransformIdentity;
-                sub.alpha = 1;
-            });
+            LGSpring(sub, 0.30, 0.75, sub.transform, 0);
         }
     }
 }
@@ -509,12 +528,13 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     [b addSubview:knob];
 }
 - (void)pressDown:(UIButton *)b {
-    [UIView animateWithDuration:0.12 animations:^{
-        b.transform = CGAffineTransformMakeScale(0.96, 0.96);
-    }];
+    [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.82
+          initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{ b.transform = CGAffineTransformMakeScale(0.90, 0.90); }
+                     completion:nil];
 }
 - (void)pressUp:(UIButton *)b {
-    SpringTo(^{ b.transform = CGAffineTransformIdentity; });
+    LGSpring(b, 0.28, 0.58, b.transform, 1);
 }
 - (void)addPress:(UIButton *)b {
     [b addTarget:self action:@selector(pressDown:) forControlEvents:UIControlEventTouchDown];
@@ -526,8 +546,22 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 // ---------- control actions ----------
 - (void)toggleTapped:(UIButton *)sender {
     NSString *key = sender.accessibilityIdentifier;
-    self.checks[key] = @(![self.checks[key] boolValue]);
-    [self rebuildContent];
+    BOOL on = ![self.checks[key] boolValue];
+    self.checks[key] = @(on);
+    [UIView animateWithDuration:0.27 delay:0
+                        options:UIViewAnimationOptionCurveEaseOut animations:^{
+        [self styleSwitch:sender on:on];
+    } completion:^(BOOL done) { [self rebuildContent]; }];
+}
+- (void)sliderDown:(UISlider *)sender {
+    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.58
+          initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+                         sender.transform = CGAffineTransformMakeScale(1, 1.5);
+                     } completion:nil];
+}
+- (void)sliderUp:(UISlider *)sender {
+    LGSpring(sender, 0.24, 0.58, sender.transform, 1);
 }
 - (void)sliderChanged:(UISlider *)sender {
     self.sliders[sender.accessibilityIdentifier] = @(sender.value);
@@ -819,6 +853,12 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 sl.accessibilityIdentifier = key;
                 [sl addTarget:self action:@selector(sliderChanged:)
                     forControlEvents:UIControlEventValueChanged];
+                [sl addTarget:self action:@selector(sliderDown:)
+                    forControlEvents:UIControlEventTouchDown];
+                [sl addTarget:self action:@selector(sliderUp:)
+                    forControlEvents:UIControlEventTouchUpInside |
+                                     UIControlEventTouchUpOutside |
+                                     UIControlEventTouchCancel];
                 [box addSubview:sl];
                 y += 36;
             } else if ([type isEqualToString:@"Combo"] || [type isEqualToString:@"MultiCombo"]) {
@@ -913,8 +953,7 @@ static void GSMMenuInit(void) {
             UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
         menu.alpha = 0;
         [window addSubview:menu];
-        menu.transform = CGAffineTransformMakeScale(0.94, 0.94);
-        SpringTo(^{ menu.alpha = 1; menu.transform = CGAffineTransformIdentity; });
+        LGSpring(menu, 0.34, 0.72, CGAffineTransformMakeScale(0.78, 0.78), 0);
 
         UIButton *toggle = [UIButton buttonWithType:UIButtonTypeCustom];
         toggle.frame = CGRectMake(16, 60, 48, 48);
