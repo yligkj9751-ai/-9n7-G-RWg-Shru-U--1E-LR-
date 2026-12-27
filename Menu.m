@@ -1,0 +1,284 @@
+// Menu.m - iOS overlay menu UI recreation (layout matched to reference).
+// UI only: controls keep local state, nothing is connected to any game.
+#import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
+#import "MenuData.h"
+
+static UIColor *C(CGFloat r, CGFloat g, CGFloat b) {
+    return [UIColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1.0];
+}
+static UIColor *Accent(void) { return C(158, 202, 42); }
+
+@interface GSMMenuView : UIView
+@property (nonatomic, strong) UIScrollView *contentView;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *tabButtons;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *toggleState;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *sliderState;
+@property (nonatomic, assign) NSInteger selectedTab;
+@end
+
+@implementation GSMMenuView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _tabButtons = [NSMutableArray array];
+    _toggleState = [NSMutableDictionary dictionary];
+    _sliderState = [NSMutableDictionary dictionary];
+    _selectedTab = 4; // misc, like the reference screenshot
+
+    self.backgroundColor = C(28, 28, 28);
+    self.layer.borderWidth = 1;
+    self.layer.borderColor = C(70, 70, 70).CGColor;
+    self.clipsToBounds = YES;
+
+    // Rainbow gradient line along the top edge
+    CAGradientLayer *rainbow = [CAGradientLayer layer];
+    rainbow.frame = CGRectMake(0, 0, frame.size.width, 2);
+    rainbow.startPoint = CGPointMake(0, 0.5);
+    rainbow.endPoint = CGPointMake(1, 0.5);
+    rainbow.colors = @[(id)C(0, 200, 255).CGColor, (id)C(120, 80, 255).CGColor,
+                       (id)C(255, 0, 180).CGColor, (id)C(255, 160, 0).CGColor,
+                       (id)C(158, 202, 42).CGColor];
+    rainbow.autoresizingMask = kCALayerWidthSizable;
+    [self.layer addSublayer:rainbow];
+
+    // Drag from the top strip
+    UIPanGestureRecognizer *pan =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+    [self addGestureRecognizer:pan];
+
+    // Left icon tab column (SF Symbols standing in for the original icons)
+    NSArray<NSString *> *icons = @[@"scope", @"arrow.triangle.2.circlepath", @"dot.scope",
+                                   @"eye", @"gearshape.2.fill", @"paintbrush",
+                                   @"person.fill", @"square.and.arrow.down"];
+    CGFloat colW = 54, tabH = (frame.size.height - 8) / icons.count;
+    for (NSInteger i = 0; i < (NSInteger)icons.count; i++) {
+        UIButton *tab = [UIButton buttonWithType:UIButtonTypeSystem];
+        tab.frame = CGRectMake(4, 4 + i * tabH, colW - 8, tabH - 4);
+        tab.tag = i;
+        UIImage *img = [UIImage systemImageNamed:icons[i]
+                               withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20]];
+        [tab setImage:img forState:UIControlStateNormal];
+        [tab addTarget:self action:@selector(selectTab:) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:tab];
+        [self.tabButtons addObject:tab];
+    }
+    UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(colW, 4, 1, frame.size.height - 8)];
+    divider.backgroundColor = C(52, 52, 52);
+    divider.autoresizingMask = UIViewAutoresizingFlexibleHeight;
+    [self addSubview:divider];
+
+    _contentView = [[UIScrollView alloc]
+        initWithFrame:CGRectMake(colW + 8, 8, frame.size.width - colW - 16, frame.size.height - 16)];
+    _contentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _contentView.showsVerticalScrollIndicator = YES;
+    [self addSubview:_contentView];
+
+    [self rebuildContent];
+    return self;
+}
+
+- (void)handlePan:(UIPanGestureRecognizer *)pan {
+    CGPoint loc = [pan locationInView:self];
+    if (pan.state == UIGestureRecognizerStateBegan && loc.y > 28 && loc.x > 60) {
+        pan.enabled = NO; pan.enabled = YES; return;
+    }
+    CGPoint d = [pan translationInView:self.superview];
+    self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
+    [pan setTranslation:CGPointZero inView:self.superview];
+}
+
+- (void)selectTab:(UIButton *)sender {
+    self.selectedTab = sender.tag;
+    self.contentView.contentOffset = CGPointZero;
+    [self rebuildContent];
+}
+
+- (UILabel *)makeLabel:(NSString *)text x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w {
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 16)];
+    label.text = text;
+    label.textColor = C(205, 205, 205);
+    label.font = [UIFont systemFontOfSize:11];
+    [self.contentView addSubview:label];
+    return label;
+}
+
+- (CGFloat)addCheckbox:(NSString *)key title:(NSString *)title x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w {
+    BOOL on = self.toggleState[key].boolValue;
+    UIButton *box = [UIButton buttonWithType:UIButtonTypeSystem];
+    box.frame = CGRectMake(x, y + 3, 9, 9);
+    box.backgroundColor = on ? Accent() : C(45, 45, 45);
+    box.layer.borderWidth = 1;
+    box.layer.borderColor = C(85, 85, 85).CGColor;
+    box.accessibilityIdentifier = key;
+    [box addTarget:self action:@selector(toggleTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:box];
+    UILabel *label = [self makeLabel:title x:x + 16 y:y w:w - 16];
+    if (on) label.textColor = C(230, 230, 230);
+    return y + 20;
+}
+
+- (void)toggleTapped:(UIButton *)sender {
+    NSString *key = sender.accessibilityIdentifier;
+    self.toggleState[key] = @(!self.toggleState[key].boolValue);
+    [self rebuildContent];
+}
+
+- (CGFloat)addSlider:(NSString *)key title:(NSString *)title min:(float)min max:(float)max
+                   x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w {
+    NSNumber *stored = self.sliderState[key];
+    float value = stored ? stored.floatValue : min;
+    UILabel *label = [self makeLabel:[NSString stringWithFormat:@"%@  %.0f", title, value] x:x y:y w:w];
+    label.accessibilityIdentifier = [key stringByAppendingString:@"_label"];
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(x, y + 14, w, 18)];
+    slider.minimumValue = min;
+    slider.maximumValue = max;
+    slider.value = value;
+    slider.minimumTrackTintColor = Accent();
+    slider.maximumTrackTintColor = C(55, 55, 55);
+    slider.accessibilityIdentifier = key;
+    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [self.contentView addSubview:slider];
+    return y + 36;
+}
+
+- (void)sliderChanged:(UISlider *)sender {
+    self.sliderState[sender.accessibilityIdentifier] = @(sender.value);
+    for (UIView *sub in self.contentView.subviews) {
+        if ([sub isKindOfClass:[UILabel class]] &&
+            [sub.accessibilityIdentifier isEqualToString:
+                [sender.accessibilityIdentifier stringByAppendingString:@"_label"]]) {
+            NSString *base = [((UILabel *)sub).text componentsSeparatedByString:@"  "][0];
+            ((UILabel *)sub).text = [NSString stringWithFormat:@"%@  %.0f", base, sender.value];
+        }
+    }
+}
+
+- (CGFloat)addValueRow:(NSString *)kind title:(NSString *)title x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w {
+    if ([kind isEqualToString:@"button"]) {
+        UILabel *btn = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 24)];
+        btn.text = title;
+        btn.textAlignment = NSTextAlignmentCenter;
+        btn.textColor = C(220, 220, 220);
+        btn.font = [UIFont systemFontOfSize:11];
+        btn.backgroundColor = C(40, 40, 40);
+        btn.layer.borderWidth = 1;
+        btn.layer.borderColor = C(75, 75, 75).CGColor;
+        [self.contentView addSubview:btn];
+        return y + 30;
+    }
+    [self makeLabel:title x:x y:y w:w];
+    if ([kind isEqualToString:@"label"]) return y + 20;
+    // combo / multi / listbox / textbox / color: dropdown-style box below the name
+    UILabel *box = [[UILabel alloc] initWithFrame:CGRectMake(x, y + 17, w, 20)];
+    box.text = @"  -";
+    box.textColor = C(200, 200, 200);
+    box.font = [UIFont systemFontOfSize:11];
+    box.backgroundColor = C(36, 36, 36);
+    box.layer.borderWidth = 1;
+    box.layer.borderColor = C(70, 70, 70).CGColor;
+    [self.contentView addSubview:box];
+    return y + 43;
+}
+
+- (void)rebuildContent {
+    CGPoint offset = self.contentView.contentOffset;
+    for (NSInteger i = 0; i < (NSInteger)self.tabButtons.count; i++) {
+        BOOL active = (i == self.selectedTab);
+        self.tabButtons[i].tintColor = active ? UIColor.whiteColor : C(150, 150, 150);
+        self.tabButtons[i].backgroundColor = active ? C(45, 45, 45) : UIColor.clearColor;
+    }
+    for (UIView *sub in [self.contentView.subviews copy]) [sub removeFromSuperview];
+
+    NSDictionary *tab = GSMMenuData()[self.selectedTab];
+    CGFloat totalW = self.contentView.bounds.size.width;
+    CGFloat colW = (totalW - 12) / 2;
+    CGFloat colY[2] = {0, 0};
+
+    for (NSDictionary *section in tab[@"sections"]) {
+        NSInteger col = (colY[0] <= colY[1]) ? 0 : 1;
+        CGFloat x = col * (colW + 12);
+        CGFloat y = colY[col];
+
+        // Groupbox: bordered panel with the section title at its top-left.
+        // Height is computed after laying out controls, so keep a placeholder.
+        UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(x, y, colW, 10)];
+        panel.backgroundColor = C(34, 34, 34);
+        panel.layer.borderWidth = 1;
+        panel.layer.borderColor = C(58, 58, 58).CGColor;
+        [self.contentView addSubview:panel];
+
+        UILabel *title = [self makeLabel:section[@"name"] x:x + 10 y:y + 6 w:colW - 20];
+        title.font = [UIFont boldSystemFontOfSize:11];
+        title.textColor = C(235, 235, 235);
+        y += 28;
+
+        for (NSString *spec in section[@"controls"]) {
+            NSArray<NSString *> *parts = [spec componentsSeparatedByString:@"|"];
+            NSString *kind = parts[0], *name = parts[1];
+            NSString *key = [NSString stringWithFormat:@"%@/%@/%@", tab[@"name"], section[@"name"], name];
+            CGFloat cx = x + 12, cw = colW - 24;
+            if ([kind isEqualToString:@"checkbox"]) {
+                y = [self addCheckbox:key title:name x:cx y:y w:cw];
+            } else if ([kind isEqualToString:@"slider"]) {
+                y = [self addSlider:key title:name min:parts[2].floatValue max:parts[3].floatValue
+                                  x:cx y:y w:cw];
+            } else {
+                y = [self addValueRow:kind title:name x:cx y:y w:cw];
+            }
+        }
+        y += 8;
+        panel.frame = CGRectMake(x, colY[col], colW, y - colY[col]);
+        [self.contentView sendSubviewToBack:panel];
+        colY[col] = y + 10;
+    }
+    self.contentView.contentSize = CGSizeMake(totalW, MAX(colY[0], colY[1]) + 4);
+    self.contentView.contentOffset = offset;
+}
+
+@end
+
+static UIWindow *GSMKeyWindow(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows)
+            if (window.isKeyWindow) return window;
+    }
+    return UIApplication.sharedApplication.windows.firstObject;
+}
+
+__attribute__((constructor))
+static void GSMMenuInit(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIWindow *window = GSMKeyWindow();
+        if (!window) return;
+        CGRect bounds = window.bounds;
+        CGFloat w = MIN(680, bounds.size.width - 16);
+        CGFloat h = MIN(460, bounds.size.height - 60);
+        GSMMenuView *menu = [[GSMMenuView alloc]
+            initWithFrame:CGRectMake((bounds.size.width - w) / 2, (bounds.size.height - h) / 2, w, h)];
+        menu.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                                UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        [window addSubview:menu];
+
+        UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
+        toggle.frame = CGRectMake(16, 60, 44, 44);
+        toggle.backgroundColor = C(28, 28, 28);
+        toggle.layer.cornerRadius = 22;
+        toggle.layer.borderWidth = 1;
+        toggle.layer.borderColor = Accent().CGColor;
+        [toggle setTitle:@"≡" forState:UIControlStateNormal];
+        [toggle setTitleColor:Accent() forState:UIControlStateNormal];
+        toggle.titleLabel.font = [UIFont boldSystemFontOfSize:20];
+        __weak GSMMenuView *weakMenu = menu;
+        [toggle addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            weakMenu.hidden = !weakMenu.hidden;
+            if (!weakMenu.hidden) [weakMenu.superview bringSubviewToFront:weakMenu];
+        }] forControlEvents:UIControlEventTouchUpInside];
+        [window addSubview:toggle];
+
+        NSLog(@"[MenuDylib] menu UI loaded (UI only, no game features)");
+    });
+}
