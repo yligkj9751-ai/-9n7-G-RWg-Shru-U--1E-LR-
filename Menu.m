@@ -528,6 +528,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         if (cat >= 0 && cat != self.vcat) continue;
         NSInteger sel = [sec[@"sel"] integerValue];
         CGRect sr = [self sectionRect:sec menuWidth:menuW];
+        sr.origin.y += 8;
         UIView *box = [[UIView alloc] initWithFrame:sr];
         box.backgroundColor = C(23, 23, 23);
         box.layer.borderWidth = 1;
@@ -563,6 +564,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
             CGFloat iw;
             UIImage *icon = [self weaponIcon:cur height:16 width:&iw];
             [btn setImage:icon forState:UIControlStateNormal];
+            btn.imageView.contentMode = UIViewContentModeScaleAspectFit;
             btn.imageEdgeInsets = UIEdgeInsetsMake(3, 8, 3, 0);
             btn.titleEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 0);
             btn.titleLabel.font = [UIFont fontWithName:@"Verdana" size:11];
@@ -615,7 +617,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
             y += 28;
         }
 
-        for (NSDictionary *it in sec[@"items"]) {
+        for (NSDictionary *it in (sel ? @[] : sec[@"items"])) {
             NSString *type = it[@"t"];
             NSString *rawKey = [it[@"key"] isKindOfClass:[NSString class]] ? it[@"key"] : nil;
             NSString *key = [self stateKey:rawKey section:sec[@"name"]];
@@ -696,6 +698,31 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 sl.minimumTrackTintColor = [self accent];
                 sl.maximumTrackTintColor = C(40, 40, 40);
                 sl.thumbTintColor = C(90, 90, 90);
+                {
+                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(8, 10), NO, 0);
+                    [C(90, 90, 90) setFill];
+                    UIRectFill(CGRectMake(0, 0, 8, 10));
+                    [C(12, 12, 12) setStroke];
+                    UIRectFrame(CGRectMake(0.5, 0.5, 7, 9));
+                    UIImage *thumb = UIGraphicsGetImageFromCurrentImageContext();
+                    UIGraphicsEndImageContext();
+                    [sl setThumbImage:thumb forState:UIControlStateNormal];
+                    [sl setThumbImage:thumb forState:UIControlStateHighlighted];
+                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(4, 6), NO, 0);
+                    [[self accent] setFill];
+                    UIRectFill(CGRectMake(0, 0, 4, 6));
+                    UIImage *minTrack = [UIGraphicsGetImageFromCurrentImageContext()
+                        resizableImageWithCapInsets:UIEdgeInsetsZero];
+                    UIGraphicsEndImageContext();
+                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(4, 6), NO, 0);
+                    [C(40, 40, 40) setFill];
+                    UIRectFill(CGRectMake(0, 0, 4, 6));
+                    UIImage *maxTrack = [UIGraphicsGetImageFromCurrentImageContext()
+                        resizableImageWithCapInsets:UIEdgeInsetsZero];
+                    UIGraphicsEndImageContext();
+                    [sl setMinimumTrackImage:minTrack forState:UIControlStateNormal];
+                    [sl setMaximumTrackImage:maxTrack forState:UIControlStateNormal];
+                }
                 sl.accessibilityIdentifier = key;
                 [sl addTarget:self action:@selector(sliderChanged:)
                     forControlEvents:UIControlEventValueChanged];
@@ -788,8 +815,9 @@ static void GSMMenuInit(void) {
         UIWindow *window = GSMKeyWindow();
         if (!window) return;
         CGRect bounds = window.bounds;
-        CGFloat w = MIN(660, bounds.size.width - 16);
-        CGFloat h = MIN(562, bounds.size.height - 60);
+        CGFloat w = MIN(560, bounds.size.width * 0.72);
+        CGFloat h = w * 562.0 / 660.0;
+        if (h > bounds.size.height - 40) { h = bounds.size.height - 40; w = h * 660.0 / 562.0; }
         GSMMenuView *menu = [[GSMMenuView alloc]
             initWithFrame:CGRectMake((bounds.size.width - w) / 2,
                                      (bounds.size.height - h) / 2, w, h)];
