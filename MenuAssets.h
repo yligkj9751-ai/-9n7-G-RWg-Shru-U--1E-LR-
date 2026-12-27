@@ -1,6 +1,6 @@
 // Tab icon strip extracted from the reference project assets (8 icons, 48x48 each).
 static NSString *GSMTabIconsBase64(void) {
-    return [
+    return [@[
     @"iVBORw0KGgoAAAANSUhEUgAAAYAAAAAwCAYAAAAYeq1+AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMA"
     @"AA7DAcdvqGQAAC+wSURBVHhe7X0JeFRF1nYRwICyKaAjKKvLiEFFRwEdZVEkIAQCyIggBkEWGRBCZI1sM2EJISxhF4RA2BJIgglZ"
     @"gJAQQrbO0n3UUecbHXW+mXHfFVfyP++duv3cPrf6dt9O4Bv88z7P+0DuvV31VnV1Vd2qc06JmpoaUc//O+ogorrmA0R0jIgGKu6Z"
@@ -166,5 +166,5 @@ static NSString *GSMTabIconsBase64(void) {
     @"wQrsCWmlV6s3918LTRcuV14kYD9DeYpVbaDSzTvkOuBcDAAyHMQyxX0PBgr+PdSznvW8fGi6UM9LSx28Q64DzsMAMHv2bGTCw0GY"
     @"GCh4eepZz3pePjRdqOelpQ7eIdcB709LS3td2sGvVtz3YKDg5alnPet5+dB0oZ6XlhcZ9wshjlnZNtcWvDz1rGc9Lx/+P0n9Dwom"
     @"n/3vAAAAAElFTkSuQmCC"
-    componentsJoinedByString:@""];
+    ] componentsJoinedByString:@""];
 }
