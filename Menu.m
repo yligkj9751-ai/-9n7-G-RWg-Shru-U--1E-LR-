@@ -188,13 +188,51 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 @property (nonatomic, strong) UIImage *weaponStrip;
 @property (nonatomic, strong) UIVisualEffectView *glassBlur;
 @property (nonatomic, strong) CAGradientLayer *edge;
+@property (nonatomic, strong) UIView *railView, *panelView;
+@property (nonatomic, strong) CAGradientLayer *panelEdge;
+@property (nonatomic, assign) CGFloat uiScale;
+@property (nonatomic, copy) void (^onTabChange)(NSInteger);
+@property (nonatomic, copy) void (^onWatermarkChange)(void);
 @end
 
 @implementation GSMMenuView
 
-- (UIColor *)accent {
-    NSString *hex = self.colors[@"MenuColor"];
-    return HexColor(hex ?: @"#a3d41f");
+- (UIColor *)accent { return HexColor(@"#a3d41f"); }
+- (void)saveState {
+    NSDictionary *st = @{@"tab": @(self.selectedTab), @"vcat": @(self.vcat),
+        @"checks": self.checks, @"sliders": self.sliders, @"combos": self.combos,
+        @"kbs": self.kbs, @"colors": self.colors, @"weaponEnabled": self.weaponEnabled,
+        @"weaponSel": self.weaponSel};
+    [[NSUserDefaults standardUserDefaults] setObject:st forKey:@"valentinoState"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+- (CGSize)targetLogicalSize {
+    switch (self.selectedTab) {
+        case 0: return CGSizeMake(683, 473);
+        case 1: return CGSizeMake(683, self.vcat == 1 ? 360 : (self.vcat == 2 ? 461 : 531));
+        case 2: return CGSizeMake(683, 360);
+        case 3: return CGSizeMake(683, 531);
+        default: return CGSizeMake(407, 391);
+    }
+}
+- (void)applyLogicalSizeAnimated:(BOOL)animated {
+    CGSize sz = [self targetLogicalSize];
+    CGPoint c = self.center;
+    void (^apply)(void) = ^{
+        self.bounds = CGRectMake(0, 0, sz.width, sz.height);
+        self.center = c;
+        self.transform = CGAffineTransformMakeScale(self.uiScale, self.uiScale);
+        self.panelView.frame = CGRectMake(114, 0, sz.width - 114, sz.height);
+        self.glassBlur.frame = self.panelView.bounds;
+        [self.panelEdge removeFromSuperlayer];
+        self.panelEdge = EdgeHighlight(self.panelView.bounds, 24);
+        [self.panelView.layer addSublayer:self.panelEdge];
+        self.contentView.frame = CGRectMake(114, 0, sz.width - 114, sz.height);
+    };
+    if (animated) [UIView animateWithDuration:0.55 delay:0 usingSpringWithDamping:0.72
+        initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut
+        animations:apply completion:nil];
+    else apply();
 }
 - (UIColor *)colorForKey:(NSString *)key {
     NSString *hex = self.colors[key];
@@ -215,32 +253,66 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     _colors = [NSMutableDictionary dictionary];
     _weaponEnabled = [NSMutableDictionary dictionary];
     _weaponSel = [NSMutableArray arrayWithObjects:@0, @0, nil];
-    _selectedTab = 4; // misc
+    _selectedTab = 2; // misc first run
     _vcat = 0;
+    _uiScale = 0.82;
+    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] objectForKey:@"valentinoState"];
+    if ([saved isKindOfClass:[NSDictionary class]]) {
+        if ([saved[@"checks"] isKindOfClass:[NSDictionary class]])
+            [_checks addEntriesFromDictionary:saved[@"checks"]];
+        if ([saved[@"sliders"] isKindOfClass:[NSDictionary class]])
+            [_sliders addEntriesFromDictionary:saved[@"sliders"]];
+        if ([saved[@"combos"] isKindOfClass:[NSDictionary class]])
+            [_combos addEntriesFromDictionary:saved[@"combos"]];
+        if ([saved[@"kbs"] isKindOfClass:[NSDictionary class]])
+            [_kbs addEntriesFromDictionary:saved[@"kbs"]];
+        if ([saved[@"colors"] isKindOfClass:[NSDictionary class]])
+            [_colors addEntriesFromDictionary:saved[@"colors"]];
+        if ([saved[@"weaponEnabled"] isKindOfClass:[NSDictionary class]])
+            [_weaponEnabled addEntriesFromDictionary:saved[@"weaponEnabled"]];
+        if ([saved[@"weaponSel"] isKindOfClass:[NSArray class]] &&
+            [saved[@"weaponSel"] count] >= 1)
+            _weaponSel[0] = saved[@"weaponSel"][0];
+        NSInteger t = [saved[@"tab"] integerValue];
+        if (saved[@"tab"] && t >= 0 && t < 5) _selectedTab = t;
+        NSInteger vc = [saved[@"vcat"] integerValue];
+        if (vc >= 0 && vc < 3) _vcat = vc;
+    }
     NSData *wd = [[NSData alloc] initWithBase64EncodedString:GSMWeaponIconsBase64() options:0];
     _weaponStrip = [UIImage imageWithData:wd];
 
     self.backgroundColor = UIColor.clearColor;
-    self.layer.cornerRadius = 24;
-    self.layer.shadowColor = UIColor.blackColor.CGColor;
-    self.layer.shadowOpacity = 0.45;
-    self.layer.shadowRadius = 28;
-    self.layer.shadowOffset = CGSizeMake(0, 12);
-    _glassBlur = AddGlass(self, self.bounds, 24, 0.38);
-    _edge = EdgeHighlight(self.bounds, 24);
-    [self.layer addSublayer:_edge];
+    _railView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 86, 336)];
+    _railView.layer.cornerRadius = 26;
+    _railView.layer.shadowColor = UIColor.blackColor.CGColor;
+    _railView.layer.shadowOpacity = 0.45;
+    _railView.layer.shadowRadius = 24;
+    _railView.layer.shadowOffset = CGSizeMake(0, 10);
+    AddGlass(_railView, _railView.bounds, 26, 0.38);
+    [_railView.layer addSublayer:EdgeHighlight(_railView.bounds, 26)];
+    [self addSubview:_railView];
+    _panelView = [[UIView alloc] initWithFrame:CGRectMake(114, 0, frame.size.width - 114, frame.size.height)];
+    _panelView.layer.cornerRadius = 24;
+    _panelView.layer.shadowColor = UIColor.blackColor.CGColor;
+    _panelView.layer.shadowOpacity = 0.45;
+    _panelView.layer.shadowRadius = 28;
+    _panelView.layer.shadowOffset = CGSizeMake(0, 12);
+    _glassBlur = AddGlass(_panelView, _panelView.bounds, 24, 0.38);
+    _panelEdge = EdgeHighlight(_panelView.bounds, 24);
+    [_panelView.layer addSublayer:_panelEdge];
+    [self addSubview:_panelView];
 
     UIPanGestureRecognizer *pan =
         [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     pan.delegate = (id<UIGestureRecognizerDelegate>)self;
     [self addGestureRecognizer:pan];
 
-    static const int kIconFont[8] = {0, 0, 1, 2, 3, 0, 2, 4};
-    static const unichar kIconGlyph[8] = {'A', 'G', 0xE904, 0xE900, 0xE903, 'E', 0xE901, 0xE902};
-    static const float kIconPx[8] = {56, 53, 55, 50, 60, 53, 55, 62};
-    for (NSInteger i = 0; i < 8; i++) {
+    static const int kIconFont[5] = {0, 2, 3, 0, 4};
+    static const unichar kIconGlyph[5] = {'A', 0xE900, 0xE903, 'E', 0xE902};
+    static const float kIconPx[5] = {56, 50, 60, 53, 62};
+    for (NSInteger i = 0; i < 5; i++) {
         UIButton *tab = [UIButton buttonWithType:UIButtonTypeCustom];
-        tab.frame = CGRectMake(10, 21 + i * 64, 62, 58);
+        tab.frame = CGRectMake(12, 14 + i * 64, 62, 58);
         tab.layer.cornerRadius = 18;
         tab.tag = i;
         NSData *fd = [[NSData alloc] initWithBase64EncodedString:GSMIconFontBase64(kIconFont[i]) options:0];
@@ -251,17 +323,12 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         [tab setTitle:[NSString stringWithCharacters:&kIconGlyph[i] length:1]
              forState:UIControlStateNormal];
         [tab addTarget:self action:@selector(selectTab:) forControlEvents:UIControlEventTouchUpInside];
-        [self addSubview:tab];
+        [self.railView addSubview:tab];
         [self.tabButtons addObject:tab];
         CFRelease(ctFont); CFRelease(cgFont); CFRelease(provider);
     }
-    UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(80, 16, 1, frame.size.height - 32)];
-    divider.backgroundColor = GlassStroke(0.10);
-    divider.autoresizingMask = UIViewAutoresizingFlexibleHeight;
-    [self addSubview:divider];
-
     _contentView = [[UIScrollView alloc]
-        initWithFrame:CGRectMake(87, 16, frame.size.width - 100, frame.size.height - 28)];
+        initWithFrame:CGRectMake(114, 0, frame.size.width - 114, frame.size.height)];
     _contentView.showsVerticalScrollIndicator = YES;
     [self addSubview:_contentView];
 
@@ -282,7 +349,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
     CGPoint loc = [touch locationInView:self];
-    return loc.y < 28 || loc.x < 80; // drag from top strip / tab column only
+    return loc.x < 100; // drag from rail only
 }
 - (void)handlePan:(UIPanGestureRecognizer *)pan {
     CGPoint d = [pan translationInView:self.superview];
@@ -291,22 +358,17 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 }
 - (void)handleResize:(UIPanGestureRecognizer *)pan {
     CGPoint d = [pan translationInView:self.superview];
-    CGRect f = self.frame;
-    f.size.width = MAX(520, MIN(900, f.size.width + d.x));
-    f.size.height = MAX(420, MIN(760, f.size.height + d.y));
-    self.frame = f;
+    self.uiScale = MAX(0.45, MIN(1.15, self.uiScale + d.x / 683.0));
     [pan setTranslation:CGPointZero inView:self.superview];
-    [self.edge removeFromSuperlayer];
-    self.edge = EdgeHighlight(self.bounds, 24);
-    [self.layer addSublayer:self.edge];
-    self.contentView.frame = CGRectMake(87, 16, f.size.width - 100, f.size.height - 28);
-    [self closePopup];
-    [self rebuildContent];
+    [self applyLogicalSizeAnimated:NO];
 }
 - (void)selectTab:(UIButton *)sender {
     if (sender.tag == self.selectedTab) return;
     CGFloat dir = sender.tag > self.selectedTab ? 1 : -1;
     self.selectedTab = sender.tag;
+    [self saveState];
+    if (self.onTabChange) self.onTabChange(self.selectedTab);
+    [self applyLogicalSizeAnimated:YES];
     [self closePopup];
     self.contentView.contentOffset = CGPointZero;
     [UIView animateWithDuration:0.11 delay:0
@@ -362,8 +424,6 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 }
 - (NSString *)stateKey:(NSString *)key section:(NSString *)secName {
     if (!key) return @"";
-    if (self.selectedTab == 2) // legit: everything per weapon
-        return [NSString stringWithFormat:@"%@@%@", key, self.weaponSel[1]];
     if (self.selectedTab == 0 && [secName isEqualToString:@"Aimbot"])
         return [NSString stringWithFormat:@"%@@%@", key, self.weaponSel[0]];
     return key;
@@ -430,8 +490,10 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         [self selectRageWeapon:[parts[1] integerValue]];
         return; // selectRageWeapon closes popup + rebuilds
     }
+    [self saveState];
     [self closePopup];
     [self rebuildContent];
+    if (self.onWatermarkChange) self.onWatermarkChange();
 }
 
 // ---------- weapon switching ----------
@@ -551,7 +613,11 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     [UIView animateWithDuration:0.27 delay:0
                         options:UIViewAnimationOptionCurveEaseOut animations:^{
         [self styleSwitch:sender on:on];
-    } completion:^(BOOL done) { [self rebuildContent]; }];
+    } completion:^(BOOL done) {
+        [self saveState];
+        [self rebuildContent];
+        if (self.onWatermarkChange) self.onWatermarkChange();
+    }];
 }
 - (void)sliderDown:(UISlider *)sender {
     [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.58
@@ -562,6 +628,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 }
 - (void)sliderUp:(UISlider *)sender {
     LGSpring(sender, 0.24, 0.58, sender.transform, 1);
+    [self saveState];
 }
 - (void)sliderChanged:(UISlider *)sender {
     self.sliders[sender.accessibilityIdentifier] = @(sender.value);
@@ -616,7 +683,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     picker.onChange = ^(UIColor *c) {
         weakSelf.colors[key] = ColorHex(c);
         weakSender.backgroundColor = c;
-        if ([key isEqualToString:@"MenuColor"]) [weakSelf rebuildContentKeepingPopup];
+        [weakSelf saveState];
     };
     [pop addSubview:picker];
 }
@@ -631,6 +698,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 }
 - (void)categoryTapped:(UIButton *)sender {
     self.vcat = sender.tag;
+    [self saveState];
+    [self applyLogicalSizeAnimated:YES];
     [self closePopup];
     [self rebuildContent];
 }
@@ -648,7 +717,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     for (UIView *sub in [self.contentView.subviews copy]) [sub removeFromSuperview];
 
     NSDictionary *tab = GSMMenuData()[self.selectedTab];
-    CGFloat menuW = self.bounds.size.width;
+    CGFloat menuW = 660; // fixed logical baseline, sections never squeeze
     CGFloat maxBottom = 0;
 
     for (NSDictionary *sec in tab[@"sections"]) {
@@ -661,14 +730,11 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         StyleGlassCard(box, 16, 0.07);
         box.accessibilityIdentifier = sel ? @"selbox"
             : ([sec[@"name"] isEqualToString:@"Aimbot"] ? @"aimbox" : @"slidebox");
-        if (self.selectedTab == 2 && !sel) box.accessibilityIdentifier = @"slidebox";
         [self.contentView addSubview:box];
 
         NSString *title = sec[@"name"];
         if (self.selectedTab == 0 && [title isEqualToString:@"Aimbot"])
             title = [NSString stringWithFormat:@"Aimbot - %@", WeaponNames()[self.weaponSel[0].integerValue]];
-        if (self.selectedTab == 2 && [title isEqualToString:@"Aimbot"])
-            title = [NSString stringWithFormat:@"Aimbot - %@", WeaponNames()[self.weaponSel[1].integerValue]];
         UILabel *tl = [self label:title frame:CGRectMake(12, -7, sr.size.width - 24, 14) parent:box];
         tl.font = [UIFont fontWithName:@"Verdana-Bold" size:11];
         tl.backgroundColor = UIColor.clearColor;
@@ -699,33 +765,10 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 forControlEvents:UIControlEventTouchUpInside];
             [box addSubview:btn];
             y += 28;
-        } else if (sel == 1 && self.selectedTab == 2) {
-            // legit: big icon row, no squeezing
-            UIScrollView *row = [[UIScrollView alloc]
-                initWithFrame:CGRectMake(8, y - 4, sr.size.width - 16, 40)];
-            row.showsHorizontalScrollIndicator = NO;
-            CGFloat ix = 4;
-            for (NSInteger i = 0; i < 8; i++) {
-                CGFloat iw;
-                UIImage *icon = [self weaponIcon:i height:30 width:&iw];
-                UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-                b.frame = CGRectMake(ix, 5, iw, 30);
-                b.tag = i;
-                [b setImage:icon forState:UIControlStateNormal];
-                b.imageView.contentMode = UIViewContentModeScaleAspectFit;
-                b.alpha = i == self.weaponSel[1].integerValue ? 1 : 0.35;
-                [b addTarget:self action:@selector(legitWeaponTapped:)
-                    forControlEvents:UIControlEventTouchUpInside];
-                [row addSubview:b];
-                ix += iw + 14;
-            }
-            row.contentSize = CGSizeMake(ix, 40);
-            [box addSubview:row];
-            y += 36;
         } else if (sel == 2) {
-            NSArray *cats = @[@"Enemy", @"Teammate", @"World", @"View"];
+            NSArray *cats = @[@"Enemy", @"World", @"View"];
             CGFloat cx = x;
-            for (NSInteger i = 0; i < 4; i++) {
+            for (NSInteger i = 0; i < 3; i++) {
                 UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
                 b.frame = CGRectMake(cx, y, 90, 22);
                 b.tag = i;
@@ -754,6 +797,11 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
             if (parent.length) {
                 NSString *pk = [self stateKey:parent section:sec[@"name"]];
                 if (![self.checks[pk] boolValue] && !self.combos[pk]) continue;
+            }
+            NSDictionary *cond = [it[@"cond"] isKindOfClass:[NSDictionary class]] ? it[@"cond"] : nil;
+            if (cond) {
+                NSString *cur = self.combos[cond[@"k"]] ?: cond[@"def"];
+                if (![cur isEqualToString:cond[@"v"]]) continue;
             }
             CGFloat indent = [it[@"indent"] floatValue] * 10;
 
@@ -935,6 +983,119 @@ static UIWindow *GSMKeyWindow(void) {
     return UIApplication.sharedApplication.windows.firstObject;
 }
 
+@interface GSMToggleDrag : NSObject
+@property (nonatomic, assign) BOOL dragged;
+- (void)handlePan:(UIPanGestureRecognizer *)pan;
+@end
+@implementation GSMToggleDrag
+- (void)handlePan:(UIPanGestureRecognizer *)pan {
+    UIView *v = pan.view;
+    CGPoint d = [pan translationInView:v.superview];
+    if (fabs(d.x) + fabs(d.y) > 5) self.dragged = YES;
+    v.center = CGPointMake(v.center.x + d.x, v.center.y + d.y);
+    [pan setTranslation:CGPointZero inView:v.superview];
+}
+@end
+static GSMToggleDrag *gToggleDrag;
+
+// ---------- watermark ----------
+@interface GSMWatermark : UIView
+@property (nonatomic, strong) UILabel *label;
+@property (nonatomic, strong) CAGradientLayer *grad;
+@property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, assign) NSTimeInterval start;
+- (void)updateText;
+- (void)placeIn:(UIView *)parent position:(NSString *)pos;
+@end
+@implementation GSMWatermark
+- (instancetype)init {
+    self = [super initWithFrame:CGRectMake(0, 0, 430, 20)];
+    if (!self) return nil;
+    self.userInteractionEnabled = NO;
+    self.hidden = YES;
+    _start = [NSDate date].timeIntervalSince1970;
+    _grad = [CAGradientLayer layer];
+    _grad.colors = @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor,
+                     (id)[UIColor colorWithRed:0.03 green:0.03 blue:0.04 alpha:0.62].CGColor,
+                     (id)[UIColor colorWithRed:0.03 green:0.03 blue:0.04 alpha:0.62].CGColor,
+                     (id)[UIColor colorWithWhite:0 alpha:0].CGColor];
+    _grad.locations = @[@0, @0.06, @0.94, @1];
+    _grad.startPoint = CGPointMake(0, 0.5);
+    _grad.endPoint = CGPointMake(1, 0.5);
+    _grad.frame = self.bounds;
+    [self.layer addSublayer:_grad];
+    _label = [[UILabel alloc] initWithFrame:self.bounds];
+    _label.textAlignment = NSTextAlignmentCenter;
+    _label.font = [UIFont fontWithName:@"Verdana" size:11];
+    [self addSubview:_label];
+    return self;
+}
+- (void)updateText {
+    UIColor *green = HexColor(@"#a3d41f");
+    UIColor *white = UIColor.whiteColor;
+    UIColor *purple = C(128, 0, 255);
+    int fps = 59 + (arc4random_uniform(2));
+    NSTimeInterval run = [NSDate date].timeIntervalSince1970 - self.start;
+    NSString *runStr = [NSString stringWithFormat:@"%02d:%02d",
+                        (int)run / 60, (int)run % 60];
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"HH:mm:ss";
+    NSString *clock = [df stringFromDate:[NSDate date]];
+    NSArray *parts = @[
+        @[@"valen", white], @[@"tino", green],
+        @[[NSString stringWithFormat:@"  %d", fps], green], @[@" FPS  ", white],
+        @[runStr, white], @[@"  ", white],
+        @[clock, green], @[@"  loopback:1  ", white],
+        @[@"0", purple], @[@" SPEED  ", white],
+        @[@"0", green], @[@" K/D", white]];
+    NSMutableAttributedString *out = [[NSMutableAttributedString alloc] init];
+    for (NSArray *part in parts)
+        [out appendAttributedString:[[NSAttributedString alloc]
+            initWithString:part[0]
+                attributes:@{NSForegroundColorAttributeName: part[1],
+                             NSFontAttributeName: [UIFont fontWithName:@"Verdana" size:11]}]];
+    self.label.attributedText = out;
+    CGSize sz = [out size];
+    CGFloat w = sz.width + 28;
+    CGPoint c = self.center;
+    self.bounds = CGRectMake(0, 0, w, 20);
+    self.center = c;
+    self.grad.frame = self.bounds;
+    self.label.frame = self.bounds;
+}
+- (void)placeIn:(UIView *)parent position:(NSString *)pos {
+    [self updateText];
+    CGFloat W = parent.bounds.size.width, H = parent.bounds.size.height;
+    CGFloat w = self.bounds.size.width, h = 20, m = 10;
+    CGPoint c;
+    if ([pos isEqualToString:@"Bottom right"]) c = CGPointMake(W - m - w / 2, H - m - h / 2);
+    else if ([pos isEqualToString:@"Bottom center"]) c = CGPointMake(W / 2, H - m - h / 2);
+    else if ([pos isEqualToString:@"Top left"]) c = CGPointMake(m + w / 2 + 64, m + h / 2);
+    else if ([pos isEqualToString:@"Bottom left"]) c = CGPointMake(m + w / 2, H - m - h / 2);
+    else c = CGPointMake(W - m - w / 2, m + h / 2); // Top right
+    [UIView animateWithDuration:0.55 delay:0 usingSpringWithDamping:0.75
+        initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut
+        animations:^{ self.center = c; } completion:nil];
+}
+@end
+
+static UIFont *TabGlyphFont(NSInteger tab, CGFloat px) {
+    static const int kFont[5] = {0, 2, 3, 0, 4};
+    static const float kPx[5] = {56, 50, 60, 53, 62};
+    NSData *fd = [[NSData alloc] initWithBase64EncodedString:GSMIconFontBase64(kFont[tab]) options:0];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)fd);
+    CGFontRef cgFont = CGFontCreateWithDataProvider(provider);
+    CTFontRef ctFont = CTFontCreateWithGraphicsFont(cgFont, px * kPx[tab] / 56.0, NULL, NULL);
+    UIFont *f = (__bridge UIFont *)ctFont;
+    CFRelease(ctFont); CFRelease(cgFont); CFRelease(provider);
+    return f;
+}
+static NSString *TabGlyph(NSInteger tab) {
+    static const unichar kGlyph[5] = {'A', 0xE900, 0xE903, 'E', 0xE902};
+    unichar g = kGlyph[tab];
+    return [NSString stringWithCharacters:&g length:1];
+}
+
 __attribute__((constructor))
 static void GSMMenuInit(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
@@ -942,38 +1103,73 @@ static void GSMMenuInit(void) {
         UIWindow *window = GSMKeyWindow();
         if (!window) return;
         CGRect bounds = window.bounds;
-        CGFloat w = MIN(560, bounds.size.width * 0.72);
-        CGFloat h = w * 562.0 / 660.0;
-        if (h > bounds.size.height - 40) { h = bounds.size.height - 40; w = h * 660.0 / 562.0; }
         GSMMenuView *menu = [[GSMMenuView alloc]
-            initWithFrame:CGRectMake((bounds.size.width - w) / 2,
-                                     (bounds.size.height - h) / 2, w, h)];
-        menu.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
-            UIViewAutoresizingFlexibleRightMargin |
-            UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+            initWithFrame:CGRectMake(0, 0, 683, 473)];
+        CGFloat scale = MIN(560, bounds.size.width * 0.72) / 683.0;
+        if (531 * scale > bounds.size.height - 40)
+            scale = (bounds.size.height - 40) / 531.0;
+        menu.uiScale = scale;
+        menu.center = CGPointMake(bounds.size.width / 2, bounds.size.height / 2);
+        [menu applyLogicalSizeAnimated:NO];
         menu.alpha = 0;
         [window addSubview:menu];
-        LGSpring(menu, 0.34, 0.72, CGAffineTransformMakeScale(0.78, 0.78), 0);
+        LGSpring(menu, 0.34, 0.72, CGAffineTransformMakeScale(scale * 0.78, scale * 0.78), 0);
+        menu.transform = CGAffineTransformMakeScale(scale, scale);
+
+        GSMWatermark *wm = [[GSMWatermark alloc] init];
+        [window addSubview:wm];
+        __weak GSMMenuView *weakMenu = menu;
+        __weak GSMWatermark *weakWm = wm;
+        __weak UIWindow *weakWindow = window;
+        void (^refreshWm)(void) = ^{
+            BOOL on = [weakMenu.checks[@"misc_watermark"] boolValue];
+            if (on) {
+                weakWm.hidden = NO;
+                [weakWindow bringSubviewToFront:weakWm];
+                NSString *pos = weakMenu.combos[@"misc_watermark_pos"] ?: @"Top right";
+                [weakWm placeIn:weakWindow position:pos];
+                if (!weakWm.timer)
+                    weakWm.timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES
+                        block:^(NSTimer *t) { [weakWm updateText]; }];
+            } else {
+                weakWm.hidden = YES;
+                [weakWm.timer invalidate];
+                weakWm.timer = nil;
+            }
+        };
+        menu.onWatermarkChange = refreshWm;
+        refreshWm();
 
         UIButton *toggle = [UIButton buttonWithType:UIButtonTypeCustom];
-        toggle.frame = CGRectMake(16, 60, 48, 48);
-        toggle.layer.cornerRadius = 24;
+        toggle.frame = CGRectMake(16, 60, 52, 52);
+        toggle.layer.cornerRadius = 26;
         toggle.layer.shadowColor = UIColor.blackColor.CGColor;
         toggle.layer.shadowOpacity = 0.4;
         toggle.layer.shadowRadius = 14;
         toggle.layer.shadowOffset = CGSizeMake(0, 6);
-        AddGlass(toggle, toggle.bounds, 24, 0.30);
-        [toggle.layer addSublayer:EdgeHighlight(toggle.bounds, 24)];
-        [toggle setTitle:@"≡" forState:UIControlStateNormal];
-        [toggle setTitleColor:HexColor(@"#a3d41f") forState:UIControlStateNormal];
-        toggle.titleLabel.font = [UIFont boldSystemFontOfSize:20];
-        __weak GSMMenuView *weakMenu = menu;
+        AddGlass(toggle, toggle.bounds, 26, 0.30);
+        [toggle.layer addSublayer:EdgeHighlight(toggle.bounds, 26)];
+        [toggle setTitle:TabGlyph(menu.selectedTab) forState:UIControlStateNormal];
+        [toggle setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        toggle.titleLabel.font = TabGlyphFont(menu.selectedTab, 34);
+        __weak UIButton *weakToggle = toggle;
+        menu.onTabChange = ^(NSInteger tab) {
+            [weakToggle setTitle:TabGlyph(tab) forState:UIControlStateNormal];
+            weakToggle.titleLabel.font = TabGlyphFont(tab, 34);
+            LGSpring(weakToggle, 0.28, 0.62, CGAffineTransformMakeScale(0.78, 0.78), 1);
+        };
+        gToggleDrag = [[GSMToggleDrag alloc] init];
+        [toggle addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+            initWithTarget:gToggleDrag action:@selector(handlePan:)]];
         [toggle addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            if (gToggleDrag.dragged) { gToggleDrag.dragged = NO; return; }
             weakMenu.hidden = !weakMenu.hidden;
-            if (!weakMenu.hidden) [weakMenu.superview bringSubviewToFront:weakMenu];
+            if (!weakMenu.hidden) {
+                [weakMenu.superview bringSubviewToFront:weakMenu];
+                [weakMenu.superview bringSubviewToFront:weakToggle];
+            }
         }] forControlEvents:UIControlEventTouchUpInside];
         [window addSubview:toggle];
-
         NSLog(@"[valentino] liquid glass menu UI loaded (UI only, no game features)");
     });
 }
