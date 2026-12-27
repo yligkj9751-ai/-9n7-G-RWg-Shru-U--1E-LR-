@@ -40,7 +40,6 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     rainbow.colors = @[(id)C(0, 200, 255).CGColor, (id)C(120, 80, 255).CGColor,
                        (id)C(255, 0, 180).CGColor, (id)C(255, 160, 0).CGColor,
                        (id)C(158, 202, 42).CGColor];
-    rainbow.autoresizingMask = kCALayerWidthSizable;
     [self.layer addSublayer:rainbow];
 
     // Drag from the top strip
