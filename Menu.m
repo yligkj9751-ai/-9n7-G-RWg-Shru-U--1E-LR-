@@ -22,6 +22,53 @@ static NSString *ColorHex(UIColor *c) {
     return [NSString stringWithFormat:@"#%02x%02x%02x",
             (int)lround(r * 255), (int)lround(g * 255), (int)lround(b * 255)];
 }
+// ---------- liquid glass helpers ----------
+static UIColor *GlassFill(CGFloat a) { return [UIColor colorWithWhite:1 alpha:a]; }
+static UIColor *GlassStroke(CGFloat a) { return [UIColor colorWithWhite:1 alpha:a]; }
+static UIVisualEffectView *AddGlass(UIView *parent, CGRect f, CGFloat radius, CGFloat tintAlpha) {
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+    blur.frame = f;
+    blur.layer.cornerRadius = radius;
+    blur.clipsToBounds = YES;
+    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    blur.userInteractionEnabled = NO;
+    UIView *tint = [[UIView alloc] initWithFrame:blur.bounds];
+    tint.backgroundColor = [UIColor colorWithRed:0.04 green:0.05 blue:0.06 alpha:tintAlpha];
+    tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [blur.contentView addSubview:tint];
+    [parent insertSubview:blur atIndex:0];
+    return blur;
+}
+// edge highlight: gradient stroke following rounded rect, caller keeps frame updated
+static CAGradientLayer *EdgeHighlight(CGRect f, CGFloat radius) {
+    CAGradientLayer *g = [CAGradientLayer layer];
+    g.frame = f;
+    g.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.65].CGColor,
+                 (id)[UIColor colorWithWhite:1 alpha:0.08].CGColor,
+                 (id)[UIColor colorWithWhite:1 alpha:0.35].CGColor];
+    g.startPoint = CGPointMake(0, 0);
+    g.endPoint = CGPointMake(1, 1);
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(f, 0.75, 0.75)
+                                          cornerRadius:radius].CGPath;
+    mask.fillColor = UIColor.clearColor.CGColor;
+    mask.strokeColor = UIColor.whiteColor.CGColor;
+    mask.lineWidth = 1.5;
+    g.mask = mask;
+    return g;
+}
+static void StyleGlassCard(UIView *v, CGFloat radius, CGFloat fillAlpha) {
+    v.backgroundColor = GlassFill(fillAlpha);
+    v.layer.cornerRadius = radius;
+    v.layer.borderWidth = 1;
+    v.layer.borderColor = GlassStroke(0.16).CGColor;
+}
+static void SpringTo(void (^anim)(void)) {
+    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.82
+          initialSpringVelocity:0.6 options:UIViewAnimationOptionCurveEaseOut
+                     animations:anim completion:nil];
+}
 static NSArray<NSString *> *WeaponNames(void) {
     return @[@"Global", @"Auto Sniper", @"SSG 08", @"AWP",
              @"R8 Revolver", @"Desert Eagle", @"Pistol", @"Zeus"];
@@ -40,9 +87,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     CGFloat h, s, v, a;
     [c getHue:&h saturation:&s brightness:&v alpha:&a];
     _hue = h; _sat = s; _val = v; _alphaVal = a;
-    self.backgroundColor = C(40, 40, 40);
-    self.layer.borderWidth = 1;
-    self.layer.borderColor = C(60, 60, 60).CGColor;
+    self.backgroundColor = UIColor.clearColor;
     return self;
 }
 - (UIColor *)currentColor {
@@ -120,7 +165,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *weaponSel; // [rage, legit]
 @property (nonatomic, strong) UIView *popup;
 @property (nonatomic, strong) UIImage *weaponStrip;
-@property (nonatomic, strong) CAGradientLayer *rainbow;
+@property (nonatomic, strong) UIVisualEffectView *glassBlur;
+@property (nonatomic, strong) CAGradientLayer *edge;
 @end
 
 @implementation GSMMenuView
@@ -153,18 +199,15 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     NSData *wd = [[NSData alloc] initWithBase64EncodedString:GSMWeaponIconsBase64() options:0];
     _weaponStrip = [UIImage imageWithData:wd];
 
-    self.backgroundColor = C(12, 12, 12);
-    self.layer.borderWidth = 1;
-    self.layer.borderColor = C(48, 48, 48).CGColor;
-    self.clipsToBounds = YES;
-
-    _rainbow = [CAGradientLayer layer];
-    _rainbow.frame = CGRectMake(7, 7, frame.size.width - 14, 2);
-    _rainbow.startPoint = CGPointMake(0, 0.5);
-    _rainbow.endPoint = CGPointMake(1, 0.5);
-    _rainbow.colors = @[(id)C(55, 177, 218).CGColor, (id)C(204, 70, 205).CGColor,
-                        (id)C(204, 227, 53).CGColor];
-    [self.layer addSublayer:_rainbow];
+    self.backgroundColor = UIColor.clearColor;
+    self.layer.cornerRadius = 24;
+    self.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.layer.shadowOpacity = 0.45;
+    self.layer.shadowRadius = 28;
+    self.layer.shadowOffset = CGSizeMake(0, 12);
+    _glassBlur = AddGlass(self, self.bounds, 24, 0.38);
+    _edge = EdgeHighlight(self.bounds, 24);
+    [self.layer addSublayer:_edge];
 
     UIPanGestureRecognizer *pan =
         [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
@@ -176,7 +219,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     static const float kIconPx[8] = {56, 53, 55, 50, 60, 53, 55, 62};
     for (NSInteger i = 0; i < 8; i++) {
         UIButton *tab = [UIButton buttonWithType:UIButtonTypeCustom];
-        tab.frame = CGRectMake(6, 21 + i * 64, 74, 64);
+        tab.frame = CGRectMake(10, 21 + i * 64, 62, 58);
+        tab.layer.cornerRadius = 18;
         tab.tag = i;
         NSData *fd = [[NSData alloc] initWithBase64EncodedString:GSMIconFontBase64(kIconFont[i]) options:0];
         CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)fd);
@@ -190,8 +234,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         [self.tabButtons addObject:tab];
         CFRelease(ctFont); CFRelease(cgFont); CFRelease(provider);
     }
-    UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(80, 4, 1, frame.size.height - 8)];
-    divider.backgroundColor = C(38, 38, 38);
+    UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(80, 16, 1, frame.size.height - 32)];
+    divider.backgroundColor = GlassStroke(0.10);
     divider.autoresizingMask = UIViewAutoresizingFlexibleHeight;
     [self addSubview:divider];
 
@@ -202,7 +246,10 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 
     UIView *grip = [[UIView alloc]
         initWithFrame:CGRectMake(frame.size.width - 18, frame.size.height - 18, 18, 18)];
-    grip.backgroundColor = C(60, 60, 60);
+    grip.backgroundColor = GlassFill(0.22);
+    grip.layer.cornerRadius = 9;
+    grip.layer.borderWidth = 1;
+    grip.layer.borderColor = GlassStroke(0.35).CGColor;
     grip.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
     [grip addGestureRecognizer:[[UIPanGestureRecognizer alloc]
         initWithTarget:self action:@selector(handleResize:)]];
@@ -228,7 +275,9 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     f.size.height = MAX(420, MIN(760, f.size.height + d.y));
     self.frame = f;
     [pan setTranslation:CGPointZero inView:self.superview];
-    self.rainbow.frame = CGRectMake(7, 7, f.size.width - 14, 2);
+    [self.edge removeFromSuperlayer];
+    self.edge = EdgeHighlight(self.bounds, 24);
+    [self.layer addSublayer:self.edge];
     self.contentView.frame = CGRectMake(87, 16, f.size.width - 100, f.size.height - 28);
     [self closePopup];
     [self rebuildContent];
@@ -242,10 +291,10 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     [self rebuildContent];
     self.contentView.transform = CGAffineTransformMakeTranslation(0, dir * 600);
     self.contentView.alpha = 0;
-    [UIView animateWithDuration:0.1 delay:0 options:UIViewAnimationOptionCurveLinear animations:^{
+    SpringTo(^{
         self.contentView.transform = CGAffineTransformIdentity;
         self.contentView.alpha = 1;
-    } completion:nil];
+    });
 }
 
 // ---------- helpers ----------
@@ -304,11 +353,18 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     CGFloat y = point.y;
     if (y + size.height > self.bounds.size.height - 2) y = MAX(2, point.y - size.height - 24);
     UIView *pop = [[UIView alloc] initWithFrame:CGRectMake(x, y, size.width, size.height)];
-    pop.backgroundColor = C(23, 23, 23);
-    pop.layer.borderWidth = 1;
-    pop.layer.borderColor = C(60, 60, 60).CGColor;
+    pop.layer.cornerRadius = 18;
+    pop.layer.shadowColor = UIColor.blackColor.CGColor;
+    pop.layer.shadowOpacity = 0.4;
+    pop.layer.shadowRadius = 20;
+    pop.layer.shadowOffset = CGSizeMake(0, 8);
+    AddGlass(pop, pop.bounds, 18, 0.42);
+    [pop.layer addSublayer:EdgeHighlight(pop.bounds, 18)];
     [self addSubview:pop];
     self.popup = pop;
+    pop.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    pop.alpha = 0;
+    SpringTo(^{ pop.transform = CGAffineTransformIdentity; pop.alpha = 1; });
     return pop;
 }
 - (CGPoint)popupPointFor:(UIView *)sender {
@@ -328,8 +384,10 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         b.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, 0);
         b.titleLabel.font = [UIFont fontWithName:@"Verdana" size:11];
         [b setTitle:row[@"title"] forState:UIControlStateNormal];
-        [b setTitleColor:[row[@"on"] boolValue] ? UIColor.whiteColor : C(150, 150, 150)
+        [b setTitleColor:[row[@"on"] boolValue] ? UIColor.whiteColor : C(170, 170, 170)
                 forState:UIControlStateNormal];
+        b.layer.cornerRadius = 10;
+        if ([row[@"on"] boolValue]) b.backgroundColor = GlassFill(0.16);
         b.accessibilityIdentifier = row[@"id"];
         [b addTarget:self action:@selector(popupRowTapped:)
             forControlEvents:UIControlEventTouchUpInside];
@@ -361,11 +419,10 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         if ([sub.accessibilityIdentifier isEqualToString:@"aimbox"]) {
             sub.transform = CGAffineTransformMakeTranslation(0, dir * 600);
             sub.alpha = 0;
-            [UIView animateWithDuration:0.1 delay:0 options:UIViewAnimationOptionCurveLinear
-                             animations:^{
-                                 sub.transform = CGAffineTransformIdentity;
-                                 sub.alpha = 1;
-                             } completion:nil];
+            SpringTo(^{
+                sub.transform = CGAffineTransformIdentity;
+                sub.alpha = 1;
+            });
         }
     }
 }
@@ -379,11 +436,10 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         if ([sub.accessibilityIdentifier isEqualToString:@"slidebox"]) {
             sub.transform = CGAffineTransformMakeTranslation(dir * 600, 0);
             sub.alpha = 0;
-            [UIView animateWithDuration:0.1 delay:0 options:UIViewAnimationOptionCurveLinear
-                             animations:^{
-                                 sub.transform = CGAffineTransformIdentity;
-                                 sub.alpha = 1;
-                             } completion:nil];
+            SpringTo(^{
+                sub.transform = CGAffineTransformIdentity;
+                sub.alpha = 1;
+            });
         }
     }
 }
@@ -391,7 +447,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     NSString *k = [NSString stringWithFormat:@"0-%ld", (long)sender.tag];
     self.weaponEnabled[k] = @(![self.weaponEnabled[k] boolValue]);
     BOOL on = [self.weaponEnabled[k] boolValue];
-    sender.backgroundColor = on ? [self accent] : C(30, 30, 30);
+    [self styleSwitch:sender on:on];
 }
 - (void)rageSelectorTapped:(UIButton *)sender {
     CGFloat rowH = 26;
@@ -399,27 +455,26 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                                size:CGSizeMake(230, 8 * rowH + 4)];
     for (NSInteger i = 0; i < 8; i++) {
         UIView *row = [[UIView alloc] initWithFrame:CGRectMake(2, 2 + i * rowH, 226, rowH)];
-        if (i == self.weaponSel[0].integerValue) row.backgroundColor = C(35, 35, 35);
+        row.layer.cornerRadius = 10;
+        if (i == self.weaponSel[0].integerValue) row.backgroundColor = GlassFill(0.16);
         [pop addSubview:row];
         UIButton *cb = [UIButton buttonWithType:UIButtonTypeCustom];
-        cb.frame = CGRectMake(6, 8, 9, 9);
+        cb.frame = CGRectMake(4, 4, 30, 18);
         cb.tag = i;
         BOOL on = [self.weaponEnabled[[NSString stringWithFormat:@"0-%ld", (long)i]] boolValue];
-        cb.backgroundColor = on ? [self accent] : C(30, 30, 30);
-        cb.layer.borderWidth = 1;
-        cb.layer.borderColor = C(60, 60, 60).CGColor;
+        [self styleSwitch:cb on:on];
         [cb addTarget:self action:@selector(weaponEnableTapped:)
             forControlEvents:UIControlEventTouchUpInside];
         [row addSubview:cb];
         CGFloat iw;
         UIImage *icon = [self weaponIcon:i height:16 width:&iw];
         UIImageView *iv = [[UIImageView alloc] initWithImage:icon];
-        iv.frame = CGRectMake(24, 5, iw, 16);
+        iv.frame = CGRectMake(42, 5, iw, 16);
         iv.contentMode = UIViewContentModeScaleAspectFit;
         iv.alpha = i == self.weaponSel[0].integerValue ? 1 : 0.55;
         [row addSubview:iv];
         UIButton *pick = [UIButton buttonWithType:UIButtonTypeCustom];
-        pick.frame = CGRectMake(24, 0, 202, rowH);
+        pick.frame = CGRectMake(42, 0, 184, rowH);
         pick.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         pick.titleEdgeInsets = UIEdgeInsetsMake(0, iw + 10, 0, 0);
         pick.titleLabel.font = [UIFont fontWithName:@"Verdana" size:11];
@@ -432,6 +487,40 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
             forControlEvents:UIControlEventTouchUpInside];
         [row addSubview:pick];
     }
+}
+
+- (void)styleSwitch:(UIButton *)b on:(BOOL)on {
+    b.backgroundColor = on ? [self accent] : GlassFill(0.18);
+    b.layer.cornerRadius = b.bounds.size.height / 2;
+    b.layer.borderWidth = 1;
+    b.layer.borderColor = GlassStroke(0.25).CGColor;
+    for (UIView *v in [b.subviews copy]) if (v.tag == 777) [v removeFromSuperview];
+    CGFloat d = b.bounds.size.height - 4;
+    UIView *knob = [[UIView alloc] initWithFrame:CGRectMake(
+        on ? b.bounds.size.width - d - 2 : 2, 2, d, d)];
+    knob.tag = 777;
+    knob.backgroundColor = UIColor.whiteColor;
+    knob.layer.cornerRadius = d / 2;
+    knob.layer.shadowColor = UIColor.blackColor.CGColor;
+    knob.layer.shadowOpacity = 0.3;
+    knob.layer.shadowRadius = 3;
+    knob.layer.shadowOffset = CGSizeMake(0, 1);
+    knob.userInteractionEnabled = NO;
+    [b addSubview:knob];
+}
+- (void)pressDown:(UIButton *)b {
+    [UIView animateWithDuration:0.12 animations:^{
+        b.transform = CGAffineTransformMakeScale(0.96, 0.96);
+    }];
+}
+- (void)pressUp:(UIButton *)b {
+    SpringTo(^{ b.transform = CGAffineTransformIdentity; });
+}
+- (void)addPress:(UIButton *)b {
+    [b addTarget:self action:@selector(pressDown:) forControlEvents:UIControlEventTouchDown];
+    [b addTarget:self action:@selector(pressUp:)
+        forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside |
+                         UIControlEventTouchCancel];
 }
 
 // ---------- control actions ----------
@@ -514,9 +603,14 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
 
 // ---------- rebuild ----------
 - (void)rebuildContent {
-    for (NSInteger i = 0; i < (NSInteger)self.tabButtons.count; i++)
-        [self.tabButtons[i] setTitleColor:i == self.selectedTab ? UIColor.whiteColor : C(101, 101, 101)
+    for (NSInteger i = 0; i < (NSInteger)self.tabButtons.count; i++) {
+        [self.tabButtons[i] setTitleColor:i == self.selectedTab ? UIColor.whiteColor : C(150, 150, 150)
                                  forState:UIControlStateNormal];
+        self.tabButtons[i].backgroundColor =
+            i == self.selectedTab ? GlassFill(0.18) : UIColor.clearColor;
+        self.tabButtons[i].layer.borderWidth = i == self.selectedTab ? 1 : 0;
+        self.tabButtons[i].layer.borderColor = GlassStroke(0.22).CGColor;
+    }
     for (UIView *sub in [self.contentView.subviews copy]) [sub removeFromSuperview];
 
     NSDictionary *tab = GSMMenuData()[self.selectedTab];
@@ -530,9 +624,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
         CGRect sr = [self sectionRect:sec menuWidth:menuW];
         sr.origin.y += 8;
         UIView *box = [[UIView alloc] initWithFrame:sr];
-        box.backgroundColor = C(23, 23, 23);
-        box.layer.borderWidth = 1;
-        box.layer.borderColor = C(42, 42, 42).CGColor;
+        StyleGlassCard(box, 16, 0.07);
         box.accessibilityIdentifier = sel ? @"selbox"
             : ([sec[@"name"] isEqualToString:@"Aimbot"] ? @"aimbox" : @"slidebox");
         if (self.selectedTab == 2 && !sel) box.accessibilityIdentifier = @"slidebox";
@@ -545,7 +637,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
             title = [NSString stringWithFormat:@"Aimbot - %@", WeaponNames()[self.weaponSel[1].integerValue]];
         UILabel *tl = [self label:title frame:CGRectMake(12, -7, sr.size.width - 24, 14) parent:box];
         tl.font = [UIFont fontWithName:@"Verdana-Bold" size:11];
-        tl.backgroundColor = C(12, 12, 12);
+        tl.backgroundColor = UIColor.clearColor;
+        tl.textColor = [UIColor colorWithWhite:1 alpha:0.88];
         [tl sizeToFit];
         tl.frame = CGRectMake(12, -7, tl.frame.size.width + 6, 14);
 
@@ -556,10 +649,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
             // rage weapon selector box
             NSInteger cur = self.weaponSel[0].integerValue;
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
-            btn.frame = CGRectMake(x, y, MIN(w, 220), 22);
-            btn.backgroundColor = C(28, 28, 28);
-            btn.layer.borderWidth = 1;
-            btn.layer.borderColor = C(50, 50, 50).CGColor;
+            btn.frame = CGRectMake(x, y, MIN(w, 220), 26);
+            StyleGlassCard(btn, 13, 0.10);
             btn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
             CGFloat iw;
             UIImage *icon = [self weaponIcon:cur height:16 width:&iw];
@@ -607,8 +698,10 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
                 b.titleLabel.font = [UIFont fontWithName:@"Verdana" size:12];
                 [b setTitle:cats[i] forState:UIControlStateNormal];
-                [b setTitleColor:i == self.vcat ? UIColor.whiteColor : C(101, 101, 101)
+                [b setTitleColor:i == self.vcat ? UIColor.whiteColor : C(150, 150, 150)
                         forState:UIControlStateNormal];
+                b.layer.cornerRadius = 11;
+                b.backgroundColor = i == self.vcat ? GlassFill(0.18) : UIColor.clearColor;
                 [b addTarget:self action:@selector(categoryTapped:)
                     forControlEvents:UIControlEventTouchUpInside];
                 [box addSubview:b];
@@ -634,19 +727,18 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 prevY = y;
                 BOOL on = [self.checks[key] boolValue];
                 UIButton *cb = [UIButton buttonWithType:UIButtonTypeCustom];
-                cb.frame = CGRectMake(x + indent, y + 3, 9, 9);
-                cb.backgroundColor = on ? [self accent] : C(30, 30, 30);
-                cb.layer.borderWidth = 1;
-                cb.layer.borderColor = C(60, 60, 60).CGColor;
+                cb.frame = CGRectMake(x + indent, y, 34, 20);
+                [self styleSwitch:cb on:on];
                 cb.accessibilityIdentifier = key;
                 [cb addTarget:self action:@selector(toggleTapped:)
                     forControlEvents:UIControlEventTouchUpInside];
+                [self addPress:cb];
                 [box addSubview:cb];
-                UILabel *l = [self label:label frame:CGRectMake(x + indent + 16, y, w - indent - 60, 16)
+                UILabel *l = [self label:label frame:CGRectMake(x + indent + 42, y + 2, w - indent - 86, 16)
                                   parent:box];
                 if ([it[@"res"] intValue] & 4) l.textColor = C(182, 182, 101);
-                else if (!on) l.textColor = C(160, 160, 160);
-                y += 19;
+                else if (!on) l.textColor = C(175, 175, 175);
+                y += 24;
             } else if ([type isEqualToString:@"Keybind"]) {
                 UIButton *kb = [UIButton buttonWithType:UIButtonTypeCustom];
                 NSString *mode = self.kbs[key] ?: @"always";
@@ -672,8 +764,9 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 CGFloat cxoff = [it[@"cx"] floatValue];
                 sw.frame = CGRectMake(sr.size.width - 35 + cxoff, sy, 17, 9);
                 sw.backgroundColor = [self colorForKey:rawKey];
+                sw.layer.cornerRadius = 4.5;
                 sw.layer.borderWidth = 1;
-                sw.layer.borderColor = C(12, 12, 12).CGColor;
+                sw.layer.borderColor = GlassStroke(0.4).CGColor;
                 sw.accessibilityIdentifier = rawKey;
                 [sw addTarget:self action:@selector(colorTapped:)
                     forControlEvents:UIControlEventTouchUpInside];
@@ -691,34 +784,34 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                       frame:CGRectMake(x, y, w, 16) parent:box];
                 slLabel.accessibilityIdentifier = [key stringByAppendingString:@"_label"];
                 UISlider *sl = [[UISlider alloc]
-                    initWithFrame:CGRectMake(x, y + 15, MIN(w, 202), 16)];
+                    initWithFrame:CGRectMake(x, y + 14, MIN(w, 202), 22)];
                 sl.minimumValue = mn;
                 sl.maximumValue = mx;
                 sl.value = v;
-                sl.minimumTrackTintColor = [self accent];
-                sl.maximumTrackTintColor = C(40, 40, 40);
-                sl.thumbTintColor = C(90, 90, 90);
                 {
-                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(8, 10), NO, 0);
-                    [C(90, 90, 90) setFill];
-                    UIRectFill(CGRectMake(0, 0, 8, 10));
-                    [C(12, 12, 12) setStroke];
-                    UIRectFrame(CGRectMake(0.5, 0.5, 7, 9));
+                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+                    CGContextRef tc = UIGraphicsGetCurrentContext();
+                    CGContextSetShadowWithColor(tc, CGSizeMake(0, 1), 3,
+                        [UIColor colorWithWhite:0 alpha:0.35].CGColor);
+                    [UIColor.whiteColor setFill];
+                    CGContextFillEllipseInRect(tc, CGRectMake(1, 1, 20, 20));
                     UIImage *thumb = UIGraphicsGetImageFromCurrentImageContext();
                     UIGraphicsEndImageContext();
                     [sl setThumbImage:thumb forState:UIControlStateNormal];
                     [sl setThumbImage:thumb forState:UIControlStateHighlighted];
-                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(4, 6), NO, 0);
+                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(8, 8), NO, 0);
                     [[self accent] setFill];
-                    UIRectFill(CGRectMake(0, 0, 4, 6));
+                    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 8, 8)
+                                                cornerRadius:4] fill];
                     UIImage *minTrack = [UIGraphicsGetImageFromCurrentImageContext()
-                        resizableImageWithCapInsets:UIEdgeInsetsZero];
+                        resizableImageWithCapInsets:UIEdgeInsetsMake(0, 4, 0, 4)];
                     UIGraphicsEndImageContext();
-                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(4, 6), NO, 0);
-                    [C(40, 40, 40) setFill];
-                    UIRectFill(CGRectMake(0, 0, 4, 6));
+                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(8, 8), NO, 0);
+                    [GlassFill(0.22) setFill];
+                    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 8, 8)
+                                                cornerRadius:4] fill];
                     UIImage *maxTrack = [UIGraphicsGetImageFromCurrentImageContext()
-                        resizableImageWithCapInsets:UIEdgeInsetsZero];
+                        resizableImageWithCapInsets:UIEdgeInsetsMake(0, 4, 0, 4)];
                     UIGraphicsEndImageContext();
                     [sl setMinimumTrackImage:minTrack forState:UIControlStateNormal];
                     [sl setMaximumTrackImage:maxTrack forState:UIControlStateNormal];
@@ -737,10 +830,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 NSArray *opts = it[@"options"];
                 NSString *cur = self.combos[key] ?: (opts.count ? opts[0] : @"-");
                 UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
-                btn.frame = CGRectMake(x, y, MIN(w, 202), 20);
-                btn.backgroundColor = C(28, 28, 28);
-                btn.layer.borderWidth = 1;
-                btn.layer.borderColor = C(50, 50, 50).CGColor;
+                btn.frame = CGRectMake(x, y, MIN(w, 202), 24);
+                StyleGlassCard(btn, 12, 0.10);
                 btn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
                 btn.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 0);
                 btn.titleLabel.font = [UIFont fontWithName:@"Verdana" size:11];
@@ -754,10 +845,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
             } else if ([type isEqualToString:@"Button"]) {
                 prevY = y;
                 UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
-                btn.frame = CGRectMake(x, y, w, 25);
-                btn.backgroundColor = C(35, 35, 35);
-                btn.layer.borderWidth = 1;
-                btn.layer.borderColor = C(60, 60, 60).CGColor;
+                btn.frame = CGRectMake(x, y, w, 28);
+                StyleGlassCard(btn, 14, 0.12);
                 btn.titleLabel.font = [UIFont fontWithName:@"Verdana" size:11];
                 [btn setTitle:label forState:UIControlStateNormal];
                 [btn setTitleColor:C(205, 205, 205) forState:UIControlStateNormal];
@@ -772,9 +861,9 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 prevY = y;
                 UITextField *tf = [[UITextField alloc]
                     initWithFrame:CGRectMake(x, y, MIN(w, 202), 20)];
-                tf.backgroundColor = C(28, 28, 28);
-                tf.layer.borderWidth = 1;
-                tf.layer.borderColor = C(50, 50, 50).CGColor;
+                StyleGlassCard(tf, 10, 0.10);
+                tf.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 1)];
+                tf.leftViewMode = UITextFieldViewModeAlways;
                 tf.textColor = C(205, 205, 205);
                 tf.font = [UIFont fontWithName:@"Verdana" size:11];
                 [box addSubview:tf];
@@ -782,9 +871,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
             } else if ([type isEqualToString:@"ConfigList"]) {
                 prevY = y;
                 UIView *list = [[UIView alloc] initWithFrame:CGRectMake(x, y, MIN(w, 202), 110)];
-                list.backgroundColor = C(28, 28, 28);
-                list.layer.borderWidth = 1;
-                list.layer.borderColor = C(50, 50, 50).CGColor;
+                StyleGlassCard(list, 12, 0.08);
                 [box addSubview:list];
                 [self label:@"default" frame:CGRectMake(6, 4, 120, 16) parent:list];
                 y += 118;
@@ -826,14 +913,18 @@ static void GSMMenuInit(void) {
             UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
         menu.alpha = 0;
         [window addSubview:menu];
-        [UIView animateWithDuration:0.1 animations:^{ menu.alpha = 1; }];
+        menu.transform = CGAffineTransformMakeScale(0.94, 0.94);
+        SpringTo(^{ menu.alpha = 1; menu.transform = CGAffineTransformIdentity; });
 
-        UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
-        toggle.frame = CGRectMake(16, 60, 44, 44);
-        toggle.backgroundColor = C(17, 17, 17);
-        toggle.layer.cornerRadius = 22;
-        toggle.layer.borderWidth = 1;
-        toggle.layer.borderColor = HexColor(@"#a3d41f").CGColor;
+        UIButton *toggle = [UIButton buttonWithType:UIButtonTypeCustom];
+        toggle.frame = CGRectMake(16, 60, 48, 48);
+        toggle.layer.cornerRadius = 24;
+        toggle.layer.shadowColor = UIColor.blackColor.CGColor;
+        toggle.layer.shadowOpacity = 0.4;
+        toggle.layer.shadowRadius = 14;
+        toggle.layer.shadowOffset = CGSizeMake(0, 6);
+        AddGlass(toggle, toggle.bounds, 24, 0.30);
+        [toggle.layer addSublayer:EdgeHighlight(toggle.bounds, 24)];
         [toggle setTitle:@"≡" forState:UIControlStateNormal];
         [toggle setTitleColor:HexColor(@"#a3d41f") forState:UIControlStateNormal];
         toggle.titleLabel.font = [UIFont boldSystemFontOfSize:20];
@@ -844,6 +935,6 @@ static void GSMMenuInit(void) {
         }] forControlEvents:UIControlEventTouchUpInside];
         [window addSubview:toggle];
 
-        NSLog(@"[MenuDylib] menu UI loaded (UI only, no game features)");
+        NSLog(@"[valentino] liquid glass menu UI loaded (UI only, no game features)");
     });
 }

@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build MenuDylib
+      - name: Build valentino
         run: |
           set -eo pipefail
           sudo apt-get update -q
@@ -21,13 +21,13 @@ jobs:
             -Wl,-undefined,dynamic_lookup \
             -F"$SDK/System/Library/Frameworks" -L"$SDK/usr/lib" \
             -framework Foundation -framework UIKit \
-            -install_name @executable_path/Frameworks/MenuDylib.dylib \
-            -o MenuDylib.dylib Menu.m
-          file MenuDylib.dylib
-          ls -la MenuDylib.dylib
+            -install_name @executable_path/Frameworks/valentino.dylib \
+            -o valentino.dylib Menu.m
+          file valentino.dylib
+          ls -la valentino.dylib
       - name: Upload dylib
         uses: actions/upload-artifact@v4
         with:
-          name: MenuDylib
-          path: MenuDylib.dylib
+          name: valentino
+          path: valentino.dylib
           if-no-files-found: error
