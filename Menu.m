@@ -344,7 +344,7 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
     } else if ([action isEqualToString:@"kb"] && parts.count >= 3) {
         self.kbs[parts[1]] = parts[2];
     } else if ([action isEqualToString:@"weapon"] && parts.count >= 2) {
-        [self selectRageWeapon:parts[1].integerValue];
+        [self selectRageWeapon:[parts[1] integerValue]];
         return; // selectRageWeapon closes popup + rebuilds
     }
     [self closePopup];
