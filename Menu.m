@@ -642,7 +642,8 @@ static const int kWeaponSprite[8] = {0, 6, 5, 7, 10, 9, 8, 11};
                 [box addSubview:cb];
                 UILabel *l = [self label:label frame:CGRectMake(x + indent + 16, y, w - indent - 60, 16)
                                   parent:box];
-                if (!on) l.textColor = C(160, 160, 160);
+                if ([it[@"res"] intValue] & 4) l.textColor = C(182, 182, 101);
+                else if (!on) l.textColor = C(160, 160, 160);
                 y += 19;
             } else if ([type isEqualToString:@"Keybind"]) {
                 UIButton *kb = [UIButton buttonWithType:UIButtonTypeCustom];
