@@ -80,6 +80,12 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     _contentView.showsVerticalScrollIndicator = YES;
     [self addSubview:_contentView];
 
+    UIView *grip = [[UIView alloc] initWithFrame:CGRectMake(frame.size.width - 18, frame.size.height - 18, 18, 18)];
+    grip.backgroundColor = C(60, 60, 60);
+    grip.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    [grip addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleResize:)]];
+    [self addSubview:grip];
+
     [self rebuildContent];
     return self;
 }
@@ -92,6 +98,17 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     CGPoint d = [pan translationInView:self.superview];
     self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
     [pan setTranslation:CGPointZero inView:self.superview];
+}
+
+- (void)handleResize:(UIPanGestureRecognizer *)pan {
+    CGPoint d = [pan translationInView:self.superview];
+    CGRect f = self.frame;
+    f.size.width = MAX(520, MIN(900, f.size.width + d.x));
+    f.size.height = MAX(420, MIN(760, f.size.height + d.y));
+    self.frame = f;
+    [pan setTranslation:CGPointZero inView:self.superview];
+    self.contentView.frame = CGRectMake(86, 16, f.size.width - 100, f.size.height - 28);
+    [self rebuildContent];
 }
 
 - (void)selectTab:(UIButton *)sender {
@@ -195,6 +212,31 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     return y + 40;
 }
 
+
+// Section grid from F100rwater/skeetMenu pages_data.cpp (gx,gy,gw,gh,a5,a6)
+static const float kGrid[8][4][6] = {
+    {{0,0,3,0,0,0},{0,1,3,9,24,0},{6,0,3,10,0,0},{0,0,0,0,0,0}},
+    {{0,0,3,10,0,0},{6,0,3,6,0,0},{6,8,3,2,0,0},{0,0,0,0,0,0}},
+    {{0,0,9,0,0,7.804},{0,2,3,8,-7,0},{6,2,3,5,-7,17},{6,9,3,1,-14,0}},
+    {{0,0,9,0,0,7.804},{0,2,3,8,-7,0},{6,2,3,8,-7,0},{0,0,0,0,0,0}},
+    {{0,0,3,10,0,0},{6,0,3,7,0,0},{6,9,3,1,0,0},{0,0,0,0,0,0}},
+    {{0,0,3,7,0,0},{0,9,3,1,0,0},{6,0,3,10,0,0},{0,0,0,0,0,0}},
+    {{0,0,3,10,0,0},{6,0,3,1,0,0},{6,3,3,4,0,0},{6,9,3,1,0,0}},
+    {{0,0,3,10,0,0},{6,0,3,10,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0}},
+};
+- (CGRect)sectionRect:(NSInteger)index menuWidth:(CGFloat)mw {
+    const float *g = kGrid[self.selectedTab][MIN(index, 3)];
+    CGFloat W = mw - 128;
+    CGFloat cellMin = (W - 2) * 0.2188679277896881;
+    CGFloat step = (W - cellMin - 2) / 9;
+    CGFloat x = 102 + g[0] * step;
+    CGFloat y = 30 + g[1] * 43.8196 + g[4];
+    CGFloat w = cellMin + g[2] * step;
+    CGFloat h = g[3] == 0 ? 46 : 67.804 + g[3] * 43.8196 - g[4] - g[5];
+    if (h < 33.902) h = 33.902;
+    return CGRectMake(x - 87, y - 29, w, h);
+}
+
 - (void)rebuildContent {
     CGPoint offset = self.contentView.contentOffset;
     for (NSInteger i = 0; i < (NSInteger)self.tabButtons.count; i++) {
@@ -207,13 +249,15 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
 
     NSDictionary *tab = GSMMenuData()[self.selectedTab];
     CGFloat totalW = self.contentView.bounds.size.width;
-    CGFloat colW = (totalW - 12) / 2;
-    CGFloat colY[2] = {0, 0};
+    CGFloat menuW = self.bounds.size.width;
+    NSInteger sectionIndex = 0;
+    CGFloat maxBottom = 0;
 
     for (NSDictionary *section in tab[@"sections"]) {
-        NSInteger col = (colY[0] <= colY[1]) ? 0 : 1;
-        CGFloat x = col * (colW + 12);
-        CGFloat y = colY[col];
+        CGRect sr = [self sectionRect:sectionIndex++ menuWidth:menuW];
+        CGFloat colW = sr.size.width;
+        CGFloat x = sr.origin.x;
+        CGFloat y = sr.origin.y;
 
         // Groupbox: bordered panel with the section title at its top-left.
         // Height is computed after laying out controls, so keep a placeholder.
@@ -265,12 +309,12 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
                 y = [self addValueRow:kind title:name x:cx y:y w:cw];
             }
         }
-        y += 8;
-        panel.frame = CGRectMake(x, colY[col], colW, y - colY[col]);
+        CGFloat panelH = MAX(sr.size.height, y + 8 - sr.origin.y);
+        panel.frame = CGRectMake(x, sr.origin.y, colW, panelH);
         [self.contentView sendSubviewToBack:panel];
-        colY[col] = y + 10;
+        maxBottom = MAX(maxBottom, sr.origin.y + panelH);
     }
-    self.contentView.contentSize = CGSizeMake(totalW, MAX(colY[0], colY[1]) + 4);
+    self.contentView.contentSize = CGSizeMake(totalW, maxBottom + 12);
     self.contentView.contentOffset = offset;
 }
 
