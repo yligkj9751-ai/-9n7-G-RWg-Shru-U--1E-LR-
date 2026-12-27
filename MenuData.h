@@ -1304,3 +1304,13 @@ static NSString *GSMMenuDataJSONBase64(void) {
     @"IDAsICJwYXJlbnQiOiAiIiwgImN4IjogMH1dfV19XQ=="
     ] componentsJoinedByString:@""];
 }
+
+static NSArray *GSMMenuData(void) {
+    static NSArray *data = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSData *raw = [[NSData alloc] initWithBase64EncodedString:GSMMenuDataJSONBase64() options:0];
+        data = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
+    });
+    return data;
+}
