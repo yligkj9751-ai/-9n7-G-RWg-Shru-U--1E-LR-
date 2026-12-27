@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import "MenuData.h"
+#import "MenuAssets.h"
 
 static UIColor *C(CGFloat r, CGFloat g, CGFloat b) {
     return [UIColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1.0];
@@ -27,9 +28,9 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     _sliderState = [NSMutableDictionary dictionary];
     _selectedTab = 4; // misc, like the reference screenshot
 
-    self.backgroundColor = C(28, 28, 28);
+    self.backgroundColor = C(17, 17, 17);
     self.layer.borderWidth = 1;
-    self.layer.borderColor = C(70, 70, 70).CGColor;
+    self.layer.borderColor = C(48, 48, 48).CGColor;
     self.clipsToBounds = YES;
 
     // Rainbow gradient line along the top edge
@@ -47,24 +48,25 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
         [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     [self addGestureRecognizer:pan];
 
-    // Left icon tab column (SF Symbols standing in for the original icons)
-    NSArray<NSString *> *icons = @[@"scope", @"arrow.triangle.2.circlepath", @"dot.scope",
-                                   @"eye", @"gearshape.2.fill", @"paintbrush",
-                                   @"person.fill", @"square.and.arrow.down"];
-    CGFloat colW = 54, tabH = (frame.size.height - 8) / icons.count;
-    for (NSInteger i = 0; i < (NSInteger)icons.count; i++) {
-        UIButton *tab = [UIButton buttonWithType:UIButtonTypeSystem];
+    // Left icon tab column: original icon strip, sliced into 8 icons
+    NSData *iconData = [[NSData alloc] initWithBase64EncodedString:GSMTabIconsBase64() options:0];
+    UIImage *strip = [UIImage imageWithData:iconData];
+    CGFloat colW = 62, tabH = (frame.size.height - 8) / 8;
+    for (NSInteger i = 0; i < 8; i++) {
+        UIButton *tab = [UIButton buttonWithType:UIButtonTypeCustom];
         tab.frame = CGRectMake(4, 4 + i * tabH, colW - 8, tabH - 4);
         tab.tag = i;
-        UIImage *img = [UIImage systemImageNamed:icons[i]
-                               withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20]];
-        [tab setImage:img forState:UIControlStateNormal];
+        CGImageRef slice = CGImageCreateWithImageInRect(strip.CGImage, CGRectMake(i * 48, 0, 48, 48));
+        [tab setImage:[UIImage imageWithCGImage:slice] forState:UIControlStateNormal];
+        CGImageRelease(slice);
+        tab.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        tab.imageEdgeInsets = UIEdgeInsetsMake(6, 8, 6, 8);
         [tab addTarget:self action:@selector(selectTab:) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:tab];
         [self.tabButtons addObject:tab];
     }
     UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(colW, 4, 1, frame.size.height - 8)];
-    divider.backgroundColor = C(52, 52, 52);
+    divider.backgroundColor = C(38, 38, 38);
     divider.autoresizingMask = UIViewAutoresizingFlexibleHeight;
     [self addSubview:divider];
 
@@ -97,8 +99,8 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
 - (UILabel *)makeLabel:(NSString *)text x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w {
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 16)];
     label.text = text;
-    label.textColor = C(205, 205, 205);
-    label.font = [UIFont systemFontOfSize:11];
+    label.textColor = C(175, 175, 175);
+    label.font = [UIFont fontWithName:@"Helvetica" size:11];
     [self.contentView addSubview:label];
     return label;
 }
@@ -107,14 +109,14 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     BOOL on = self.toggleState[key].boolValue;
     UIButton *box = [UIButton buttonWithType:UIButtonTypeSystem];
     box.frame = CGRectMake(x, y + 3, 9, 9);
-    box.backgroundColor = on ? Accent() : C(45, 45, 45);
+    box.backgroundColor = on ? Accent() : C(30, 30, 30);
     box.layer.borderWidth = 1;
-    box.layer.borderColor = C(85, 85, 85).CGColor;
+    box.layer.borderColor = C(60, 60, 60).CGColor;
     box.accessibilityIdentifier = key;
     [box addTarget:self action:@selector(toggleTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:box];
     UILabel *label = [self makeLabel:title x:x + 16 y:y w:w - 16];
-    if (on) label.textColor = C(230, 230, 230);
+    if (on) label.textColor = C(215, 215, 215);
     return y + 20;
 }
 
@@ -135,7 +137,8 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     slider.maximumValue = max;
     slider.value = value;
     slider.minimumTrackTintColor = Accent();
-    slider.maximumTrackTintColor = C(55, 55, 55);
+    slider.maximumTrackTintColor = C(28, 28, 28);
+    slider.thumbTintColor = C(90, 90, 90);
     slider.accessibilityIdentifier = key;
     [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
     [self.contentView addSubview:slider];
@@ -159,11 +162,11 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
         UILabel *btn = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 24)];
         btn.text = title;
         btn.textAlignment = NSTextAlignmentCenter;
-        btn.textColor = C(220, 220, 220);
-        btn.font = [UIFont systemFontOfSize:11];
-        btn.backgroundColor = C(40, 40, 40);
+        btn.textColor = C(180, 180, 180);
+        btn.font = [UIFont fontWithName:@"Helvetica" size:11];
+        btn.backgroundColor = C(28, 28, 28);
         btn.layer.borderWidth = 1;
-        btn.layer.borderColor = C(75, 75, 75).CGColor;
+        btn.layer.borderColor = C(52, 52, 52).CGColor;
         [self.contentView addSubview:btn];
         return y + 30;
     }
@@ -172,11 +175,11 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     // combo / multi / listbox / textbox / color: dropdown-style box below the name
     UILabel *box = [[UILabel alloc] initWithFrame:CGRectMake(x, y + 17, w, 20)];
     box.text = @"  -";
-    box.textColor = C(200, 200, 200);
-    box.font = [UIFont systemFontOfSize:11];
-    box.backgroundColor = C(36, 36, 36);
+    box.textColor = C(180, 180, 180);
+    box.font = [UIFont fontWithName:@"Helvetica" size:11];
+    box.backgroundColor = C(24, 24, 24);
     box.layer.borderWidth = 1;
-    box.layer.borderColor = C(70, 70, 70).CGColor;
+    box.layer.borderColor = C(48, 48, 48).CGColor;
     [self.contentView addSubview:box];
     return y + 43;
 }
@@ -185,8 +188,8 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     CGPoint offset = self.contentView.contentOffset;
     for (NSInteger i = 0; i < (NSInteger)self.tabButtons.count; i++) {
         BOOL active = (i == self.selectedTab);
-        self.tabButtons[i].tintColor = active ? UIColor.whiteColor : C(150, 150, 150);
-        self.tabButtons[i].backgroundColor = active ? C(45, 45, 45) : UIColor.clearColor;
+        self.tabButtons[i].alpha = active ? 1.0 : 0.45;
+        self.tabButtons[i].backgroundColor = active ? C(35, 35, 35) : UIColor.clearColor;
     }
     for (UIView *sub in [self.contentView.subviews copy]) [sub removeFromSuperview];
 
@@ -203,14 +206,14 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
         // Groupbox: bordered panel with the section title at its top-left.
         // Height is computed after laying out controls, so keep a placeholder.
         UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(x, y, colW, 10)];
-        panel.backgroundColor = C(34, 34, 34);
+        panel.backgroundColor = C(23, 23, 23);
         panel.layer.borderWidth = 1;
-        panel.layer.borderColor = C(58, 58, 58).CGColor;
+        panel.layer.borderColor = C(42, 42, 42).CGColor;
         [self.contentView addSubview:panel];
 
         UILabel *title = [self makeLabel:section[@"name"] x:x + 10 y:y + 6 w:colW - 20];
-        title.font = [UIFont boldSystemFontOfSize:11];
-        title.textColor = C(235, 235, 235);
+        title.font = [UIFont fontWithName:@"Helvetica-Bold" size:11];
+        title.textColor = C(220, 220, 220);
         y += 28;
 
         for (NSString *spec in section[@"controls"]) {
@@ -254,8 +257,8 @@ static void GSMMenuInit(void) {
         UIWindow *window = GSMKeyWindow();
         if (!window) return;
         CGRect bounds = window.bounds;
-        CGFloat w = MIN(680, bounds.size.width - 16);
-        CGFloat h = MIN(460, bounds.size.height - 60);
+        CGFloat w = MIN(620, bounds.size.width - 16);
+        CGFloat h = MIN(w * 564.0 / 669.0, bounds.size.height - 60);
         GSMMenuView *menu = [[GSMMenuView alloc]
             initWithFrame:CGRectMake((bounds.size.width - w) / 2, (bounds.size.height - h) / 2, w, h)];
         menu.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
@@ -264,7 +267,7 @@ static void GSMMenuInit(void) {
 
         UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
         toggle.frame = CGRectMake(16, 60, 44, 44);
-        toggle.backgroundColor = C(28, 28, 28);
+        toggle.backgroundColor = C(17, 17, 17);
         toggle.layer.cornerRadius = 22;
         toggle.layer.borderWidth = 1;
         toggle.layer.borderColor = Accent().CGColor;
