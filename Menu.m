@@ -28,19 +28,18 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     _sliderState = [NSMutableDictionary dictionary];
     _selectedTab = 4; // misc, like the reference screenshot
 
-    self.backgroundColor = C(17, 17, 17);
+    self.backgroundColor = C(12, 12, 12);
     self.layer.borderWidth = 1;
     self.layer.borderColor = C(48, 48, 48).CGColor;
     self.clipsToBounds = YES;
 
     // Rainbow gradient line along the top edge
     CAGradientLayer *rainbow = [CAGradientLayer layer];
-    rainbow.frame = CGRectMake(0, 0, frame.size.width, 2);
+    rainbow.frame = CGRectMake(7, 7, frame.size.width - 14, 2);
     rainbow.startPoint = CGPointMake(0, 0.5);
     rainbow.endPoint = CGPointMake(1, 0.5);
-    rainbow.colors = @[(id)C(0, 200, 255).CGColor, (id)C(120, 80, 255).CGColor,
-                       (id)C(255, 0, 180).CGColor, (id)C(255, 160, 0).CGColor,
-                       (id)C(158, 202, 42).CGColor];
+    rainbow.colors = @[(id)C(55, 177, 218).CGColor, (id)C(204, 70, 205).CGColor,
+                       (id)C(204, 227, 53).CGColor];
     [self.layer addSublayer:rainbow];
 
     // Drag from the top strip
@@ -51,16 +50,17 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     // Left icon tab column: original icon strip, sliced into 8 icons
     NSData *iconData = [[NSData alloc] initWithBase64EncodedString:GSMTabIconsBase64() options:0];
     UIImage *strip = [UIImage imageWithData:iconData];
-    CGFloat colW = 62, tabH = (frame.size.height - 8) / 8;
+    CGFloat colW = 72, tabH = 60;
     for (NSInteger i = 0; i < 8; i++) {
         UIButton *tab = [UIButton buttonWithType:UIButtonTypeCustom];
-        tab.frame = CGRectMake(4, 4 + i * tabH, colW - 8, tabH - 4);
+        tab.frame = CGRectMake(6, 18 + i * tabH, colW - 6, tabH);
         tab.tag = i;
-        CGImageRef slice = CGImageCreateWithImageInRect(strip.CGImage, CGRectMake(i * 48, 0, 48, 48));
+        static const int ICON_OF_TAB[8] = {0, 6, 1, 2, 3, 4, 5, 7};
+        CGImageRef slice = CGImageCreateWithImageInRect(strip.CGImage, CGRectMake(ICON_OF_TAB[i] * 48, 0, 48, 48));
         [tab setImage:[UIImage imageWithCGImage:slice] forState:UIControlStateNormal];
         CGImageRelease(slice);
         tab.imageView.contentMode = UIViewContentModeScaleAspectFit;
-        tab.imageEdgeInsets = UIEdgeInsetsMake(6, 8, 6, 8);
+        tab.imageEdgeInsets = UIEdgeInsetsMake(9, 12, 9, 12);
         [tab addTarget:self action:@selector(selectTab:) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:tab];
         [self.tabButtons addObject:tab];
@@ -71,7 +71,7 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     [self addSubview:divider];
 
     _contentView = [[UIScrollView alloc]
-        initWithFrame:CGRectMake(colW + 8, 8, frame.size.width - colW - 16, frame.size.height - 16)];
+        initWithFrame:CGRectMake(colW + 14, 16, frame.size.width - colW - 28, frame.size.height - 28)];
     _contentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _contentView.showsVerticalScrollIndicator = YES;
     [self addSubview:_contentView];
@@ -117,7 +117,7 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     [self.contentView addSubview:box];
     UILabel *label = [self makeLabel:title x:x + 16 y:y w:w - 16];
     if (on) label.textColor = C(215, 215, 215);
-    return y + 20;
+    return y + 18;
 }
 
 - (void)toggleTapped:(UIButton *)sender {
@@ -142,7 +142,7 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     slider.accessibilityIdentifier = key;
     [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
     [self.contentView addSubview:slider];
-    return y + 36;
+    return y + 30;
 }
 
 - (void)sliderChanged:(UISlider *)sender {
@@ -168,7 +168,7 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
         btn.layer.borderWidth = 1;
         btn.layer.borderColor = C(52, 52, 52).CGColor;
         [self.contentView addSubview:btn];
-        return y + 30;
+        return y + 33;
     }
     [self makeLabel:title x:x y:y w:w];
     if ([kind isEqualToString:@"label"]) return y + 20;
@@ -181,15 +181,15 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     box.layer.borderWidth = 1;
     box.layer.borderColor = C(48, 48, 48).CGColor;
     [self.contentView addSubview:box];
-    return y + 43;
+    return y + 40;
 }
 
 - (void)rebuildContent {
     CGPoint offset = self.contentView.contentOffset;
     for (NSInteger i = 0; i < (NSInteger)self.tabButtons.count; i++) {
         BOOL active = (i == self.selectedTab);
-        self.tabButtons[i].alpha = active ? 1.0 : 0.45;
-        self.tabButtons[i].backgroundColor = active ? C(35, 35, 35) : UIColor.clearColor;
+        self.tabButtons[i].alpha = active ? 1.0 : 0.39;
+        self.tabButtons[i].backgroundColor = UIColor.clearColor;
     }
     for (UIView *sub in [self.contentView.subviews copy]) [sub removeFromSuperview];
 
@@ -211,16 +211,39 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
         panel.layer.borderColor = C(42, 42, 42).CGColor;
         [self.contentView addSubview:panel];
 
-        UILabel *title = [self makeLabel:section[@"name"] x:x + 10 y:y + 6 w:colW - 20];
+        UILabel *title = [self makeLabel:section[@"name"] x:x + 14 y:y - 7 w:colW - 28];
         title.font = [UIFont fontWithName:@"Helvetica-Bold" size:11];
-        title.textColor = C(220, 220, 220);
-        y += 28;
+        title.textColor = C(205, 205, 205);
+        title.backgroundColor = C(12, 12, 12);
+        [title sizeToFit];
+        title.frame = CGRectMake(x + 12, y - 7, title.frame.size.width + 6, 14);
+        y += 16;
 
+        if ([section[@"name"] isEqualToString:@"Weapon type"]) {
+            NSData *wd = [[NSData alloc] initWithBase64EncodedString:GSMWeaponIconsBase64() options:0];
+            UIImage *wstrip = [UIImage imageWithData:wd];
+            CGFloat wx = x + 20, wy = y;
+            int offset = 0;
+            for (int wi = 0; wi < 12; wi++) {
+                int ww = GSMWeaponIconWidths[wi];
+                CGImageRef slice = CGImageCreateWithImageInRect(wstrip.CGImage, CGRectMake(offset, 0, ww, 48));
+                UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage imageWithCGImage:slice]];
+                CGImageRelease(slice);
+                CGFloat iw = ww * 0.42;
+                if (wx + iw > x + colW - 16) { wx = x + 20; wy += 24; }
+                iv.frame = CGRectMake(wx, wy, iw, 20);
+                iv.contentMode = UIViewContentModeScaleAspectFit;
+                iv.alpha = wi == 0 ? 1.0 : 0.45;
+                [self.contentView addSubview:iv];
+                wx += iw + 8; offset += ww;
+            }
+            y = wy + 28;
+        }
         for (NSString *spec in section[@"controls"]) {
             NSArray<NSString *> *parts = [spec componentsSeparatedByString:@"|"];
             NSString *kind = parts[0], *name = parts[1];
             NSString *key = [NSString stringWithFormat:@"%@/%@/%@", tab[@"name"], section[@"name"], name];
-            CGFloat cx = x + 12, cw = colW - 24;
+            CGFloat cx = x + 20, cw = MIN(200, colW - 100); if (cw < 120) cw = colW - 40;
             if ([kind isEqualToString:@"checkbox"]) {
                 y = [self addCheckbox:key title:name x:cx y:y w:cw];
             } else if ([kind isEqualToString:@"slider"]) {
