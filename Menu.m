@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import "MenuData.h"
 #import "MenuAssets.h"
+#import <CoreText/CoreText.h>
 
 static UIColor *C(CGFloat r, CGFloat g, CGFloat b) {
     return [UIColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1.0];
@@ -47,23 +48,26 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
         [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     [self addGestureRecognizer:pan];
 
-    // Left icon tab column: original icon strip, sliced into 8 icons
-    NSData *iconData = [[NSData alloc] initWithBase64EncodedString:GSMTabIconsBase64() options:0];
-    UIImage *strip = [UIImage imageWithData:iconData];
-    CGFloat colW = 72, tabH = 60;
+    // Left icon tab column: icon-font glyphs from F100rwater/skeetMenu
+    // specs: {font index, glyph, px} per tab (menu_tabbar.cpp IconSpec)
+    static const int kIconFont[8] = {0, 0, 1, 2, 3, 0, 2, 4};
+    static const unichar kIconGlyph[8] = {'A', 'G', 0xE904, 0xE900, 0xE903, 'E', 0xE901, 0xE902};
+    static const float kIconPx[8] = {56, 53, 55, 50, 60, 53, 55, 62};
+    CGFloat colW = 74, tabH = 60;
     for (NSInteger i = 0; i < 8; i++) {
         UIButton *tab = [UIButton buttonWithType:UIButtonTypeCustom];
         tab.frame = CGRectMake(6, 18 + i * tabH, colW - 6, tabH);
         tab.tag = i;
-        static const int ICON_OF_TAB[8] = {0, 6, 1, 2, 3, 4, 5, 7};
-        CGImageRef slice = CGImageCreateWithImageInRect(strip.CGImage, CGRectMake(ICON_OF_TAB[i] * 48, 0, 48, 48));
-        [tab setImage:[UIImage imageWithCGImage:slice] forState:UIControlStateNormal];
-        CGImageRelease(slice);
-        tab.imageView.contentMode = UIViewContentModeScaleAspectFit;
-        tab.imageEdgeInsets = UIEdgeInsetsMake(9, 12, 9, 12);
+        NSData *fd = [[NSData alloc] initWithBase64EncodedString:GSMIconFontBase64(kIconFont[i]) options:0];
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)fd);
+        CGFontRef cgFont = CGFontCreateWithDataProvider(provider);
+        CTFontRef ctFont = CTFontCreateWithGraphicsFont(cgFont, kIconPx[i] * 0.82, NULL, NULL);
+        tab.titleLabel.font = (__bridge UIFont *)ctFont;
+        [tab setTitle:[NSString stringWithCharacters:&kIconGlyph[i] length:1] forState:UIControlStateNormal];
         [tab addTarget:self action:@selector(selectTab:) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:tab];
         [self.tabButtons addObject:tab];
+        CFRelease(ctFont); CFRelease(cgFont); CFRelease(provider);
     }
     UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(colW, 4, 1, frame.size.height - 8)];
     divider.backgroundColor = C(38, 38, 38);
@@ -91,16 +95,23 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
 }
 
 - (void)selectTab:(UIButton *)sender {
+    CGFloat dir = sender.tag > self.selectedTab ? 1 : -1;
     self.selectedTab = sender.tag;
     self.contentView.contentOffset = CGPointZero;
     [self rebuildContent];
+    self.contentView.transform = CGAffineTransformMakeTranslation(0, dir * 600);
+    self.contentView.alpha = 0;
+    [UIView animateWithDuration:0.1 delay:0 options:UIViewAnimationOptionCurveLinear animations:^{
+        self.contentView.transform = CGAffineTransformIdentity;
+        self.contentView.alpha = 1;
+    } completion:nil];
 }
 
 - (UILabel *)makeLabel:(NSString *)text x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w {
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 16)];
     label.text = text;
     label.textColor = C(175, 175, 175);
-    label.font = [UIFont fontWithName:@"Helvetica" size:11];
+    label.font = [UIFont fontWithName:@"Verdana" size:11];
     [self.contentView addSubview:label];
     return label;
 }
@@ -163,7 +174,7 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
         btn.text = title;
         btn.textAlignment = NSTextAlignmentCenter;
         btn.textColor = C(180, 180, 180);
-        btn.font = [UIFont fontWithName:@"Helvetica" size:11];
+        btn.font = [UIFont fontWithName:@"Verdana" size:11];
         btn.backgroundColor = C(28, 28, 28);
         btn.layer.borderWidth = 1;
         btn.layer.borderColor = C(52, 52, 52).CGColor;
@@ -176,7 +187,7 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     UILabel *box = [[UILabel alloc] initWithFrame:CGRectMake(x, y + 17, w, 20)];
     box.text = @"  -";
     box.textColor = C(180, 180, 180);
-    box.font = [UIFont fontWithName:@"Helvetica" size:11];
+    box.font = [UIFont fontWithName:@"Verdana" size:11];
     box.backgroundColor = C(24, 24, 24);
     box.layer.borderWidth = 1;
     box.layer.borderColor = C(48, 48, 48).CGColor;
@@ -188,7 +199,8 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
     CGPoint offset = self.contentView.contentOffset;
     for (NSInteger i = 0; i < (NSInteger)self.tabButtons.count; i++) {
         BOOL active = (i == self.selectedTab);
-        self.tabButtons[i].alpha = active ? 1.0 : 0.39;
+        [self.tabButtons[i] setTitleColor:active ? UIColor.whiteColor : C(101, 101, 101)
+                                 forState:UIControlStateNormal];
         self.tabButtons[i].backgroundColor = UIColor.clearColor;
     }
     for (UIView *sub in [self.contentView.subviews copy]) [sub removeFromSuperview];
@@ -212,7 +224,7 @@ static UIColor *Accent(void) { return C(158, 202, 42); }
         [self.contentView addSubview:panel];
 
         UILabel *title = [self makeLabel:section[@"name"] x:x + 14 y:y - 7 w:colW - 28];
-        title.font = [UIFont fontWithName:@"Helvetica-Bold" size:11];
+        title.font = [UIFont fontWithName:@"Verdana-Bold" size:11];
         title.textColor = C(205, 205, 205);
         title.backgroundColor = C(12, 12, 12);
         [title sizeToFit];
@@ -286,7 +298,9 @@ static void GSMMenuInit(void) {
             initWithFrame:CGRectMake((bounds.size.width - w) / 2, (bounds.size.height - h) / 2, w, h)];
         menu.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
                                 UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        menu.alpha = 0;
         [window addSubview:menu];
+        [UIView animateWithDuration:0.1 animations:^{ menu.alpha = 1; }];
 
         UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
         toggle.frame = CGRectMake(16, 60, 44, 44);
