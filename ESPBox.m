@@ -103,7 +103,7 @@ static int init_once(void) {
 
 static void *cam_main(void) {
     static void *c;
-    if (!c) c = ((void *(*)(void))api(A_CAM_MAIN))();
+    if (!c) c = ((void *(*)(void *, void *))api(A_CAM_MAIN))(NULL, NULL);
     return c;
 }
 
@@ -111,8 +111,9 @@ static int project(void *cam, float x, float y, float z, float *ox, float *oy) {
     if (!cam) return 0;
     float in[3] = { x, y, z };
     float res[3] = { 0, 0, 0 };
-    void (*w2s)(void *, float *, float *) = (void (*)(void *, float *, float *))api(A_W2S_INJ);
-    w2s(cam, in, res);
+    void (*w2s)(void *, float *, float *, void *) =
+        (void (*)(void *, float *, float *, void *))api(A_W2S_INJ);
+    w2s(cam, in, res, NULL);
     if (res[2] < 0.1f) return 0;
     *ox = res[0]; *oy = res[1];
     return 1;
@@ -121,8 +122,8 @@ static int project(void *cam, float x, float y, float z, float *ox, float *oy) {
 static int pos_of(void *tr, float *out) {
     if (!tr) return 0;
     out[0] = out[1] = out[2] = 0;
-    void (*gp)(void *, float *) = (void (*)(void *, float *))api(A_GET_POS_INJ);
-    gp(tr, out);
+    void (*gp)(void *, float *, void *) = (void (*)(void *, float *, void *))api(A_GET_POS_INJ);
+    gp(tr, out, NULL);
     return 1;
 }
 
@@ -169,7 +170,9 @@ void ESPTick(void) {
     void *cam = cam_main();
     if (!cam) return;
 
-    void *arr = ((void *(*)(void *))api(A_FIND_OBJS))(typeObj);
+    lg(@"before FindObjectsOfType");
+    void *arr = ((void *(*)(void *, void *))api(A_FIND_OBJS))(typeObj, NULL);
+    lg(@"after FindObjectsOfType arr=%p", arr);
     if (!arr) return;
     size_t n = ((size_t (*)(void *))api(A_ARRAY_LEN))(arr);
     if (!n || n > 64) return;
@@ -180,9 +183,9 @@ void ESPTick(void) {
     NSMutableArray *rects = [NSMutableArray array];
     for (size_t i = 0; i < n; i++) {
         void *sk = el[i]; if (!sk) continue;
-        void *body = ((void *(*)(void *))api(A_SKEL_GET_BODY))(sk);
+        void *body = ((void *(*)(void *, void *))api(A_SKEL_GET_BODY))(sk, NULL);
         if (!body) continue;
-        void *tr = ((void *(*)(void *))api(A_GET_TRANSFORM))(body);
+        void *tr = ((void *(*)(void *, void *))api(A_GET_TRANSFORM))(body, NULL);
         float fp[3]; if (!pos_of(tr, fp)) continue;
         float hx, hy, fx, fy;
         if (!project(cam, fp[0], fp[1], fp[2], &fx, &fy)) continue;
