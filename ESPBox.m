@@ -175,7 +175,8 @@ void ESPTick(void) {
     lg(@"after FindObjectsOfType arr=%p", arr);
     if (!arr) return;
     size_t n = ((size_t (*)(void *))api(A_ARRAY_LEN))(arr);
-    if (!n || n > 64) return;
+    if (!n) return;
+    if (n > 16) n = 16;
     void **el = (void **)((uint8_t *)arr + 0x20);
 
     CGFloat W = gOverlay.bounds.size.width, H = gOverlay.bounds.size.height;
@@ -183,10 +184,15 @@ void ESPTick(void) {
     NSMutableArray *rects = [NSMutableArray array];
     for (size_t i = 0; i < n; i++) {
         void *sk = el[i]; if (!sk) continue;
+        if (i < 2) lg(@"iter%zu sk=%p", i, sk);
         void *body = ((void *(*)(void *, void *))api(A_SKEL_GET_BODY))(sk, NULL);
+        if (i < 2) lg(@"iter%zu body=%p", i, body);
         if (!body) continue;
         void *tr = ((void *(*)(void *, void *))api(A_GET_TRANSFORM))(body, NULL);
+        if (i < 2) lg(@"iter%zu tr=%p", i, tr);
+        if (!tr) continue;
         float fp[3]; if (!pos_of(tr, fp)) continue;
+        if (i < 2) lg(@"iter%zu pos=%.2f,%.2f,%.2f", i, fp[0], fp[1], fp[2]);
         float hx, hy, fx, fy;
         if (!project(cam, fp[0], fp[1], fp[2], &fx, &fy)) continue;
         if (!project(cam, fp[0], fp[1] + 1.75f, fp[2], &hx, &hy)) continue;
