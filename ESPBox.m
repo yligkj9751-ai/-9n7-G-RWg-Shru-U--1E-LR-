@@ -1,54 +1,32 @@
-// ESPBox.m — 敌人方框透视（纯反射读取 + 覆盖层绘制）
+// ESPBox.m — 敌人方框（直接调用 1.5.1 已验证的生成函数地址）
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
-#include <dlfcn.h>
-#include <math.h>
-#include <string.h>
 #include <mach-o/dyld.h>
-#include <mach-o/loader.h>
-#include <mach-o/nlist.h>
+#include <string.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdarg.h>
 #include "ESPBox.h"
 
-typedef void  *(*fn_domain_get)(void);
-typedef void **(*fn_domain_asm)(void *, size_t *);
-typedef void  *(*fn_asm_image)(void *);
-typedef void  *(*fn_class_from_name)(void *, const char *, const char *);
-typedef void  *(*fn_obj_class)(void *);
-typedef void  *(*fn_class_method)(void *, const char *, int);
-typedef void  *(*fn_runtime_invoke)(void *, void *, void **, void **);
-typedef void  *(*fn_field)(void *, const char *);
-typedef void   (*fn_field_get)(void *, void *, void *);
-typedef void  *(*fn_class_type)(void *);
-typedef void  *(*fn_type_obj)(void *);
-typedef size_t (*fn_arr_len)(void *);
-typedef void  *(*fn_field_from_name)(void *, const char *);
-typedef size_t (*fn_img_class_count)(void *);
-typedef void  *(*fn_img_class)(void *, size_t);
-typedef const char *(*fn_class_name)(void *);
-typedef const char *(*fn_class_ns)(void *);
+#define A_DOMAIN_GET       0x0f1c618UL
+#define A_ASM_OPEN         0x0f1c61cUL
+#define A_ASM_IMAGE        0x0f1c59cUL
+#define A_CLASS_FROM_NAME  0x0f1c5c0UL
+#define A_CLASS_GET_TYPE   0x0f1c600UL
+#define A_TYPE_GET_OBJ     0x0f1c764UL
+#define A_ARRAY_LEN        0x0f1c588UL
+#define A_CAM_MAIN         0x2ebb6b8UL
+#define A_W2S_INJ          0x2ebb3a0UL
+#define A_FIND_OBJS        0x2ef7c38UL
+#define A_GET_TRANSFORM    0x2ef2860UL
+#define A_GET_POS_INJ      0x2efd0d8UL
+#define A_SKEL_GET_BODY    0x14f60acUL
 
-static fn_domain_get      d_domain_get;
-static fn_domain_asm      d_domain_asm;
-static fn_asm_image       d_asm_image;
-static fn_class_from_name d_class_from_name;
-static fn_obj_class       d_obj_class;
-static fn_class_method    d_class_method;
-static fn_runtime_invoke  d_invoke;
-static fn_field           d_field;
-static fn_field_get       d_field_get;
-static fn_class_type      d_class_type;
-static fn_type_obj        d_type_obj;
-static fn_arr_len         d_arr_len;
-static fn_field_from_name d_field_from;
-static fn_img_class_count d_img_count;
-static fn_img_class       d_img_class;
-static fn_class_name      d_class_name;
-static fn_class_ns        d_class_ns;
-
-static void *gUnity, *cSkeleton, *cCamera, *cObject;
+static uintptr_t gBase;
+static void *typeObj;
 static UIView *gOverlay;
 static CADisplayLink *gLink;
-static int gEnabled, gBoxKey;
+static int gInited;
 
 static void lg(NSString *f, ...) {
     va_list a; va_start(a, f);
@@ -57,201 +35,69 @@ static void lg(NSString *f, ...) {
     NSString *line = [NSString stringWithFormat:@"[ESP] %@\n", msg];
     NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/esp_log.txt"];
     NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (!fh) [[NSData data] writeToFile:path atomically:YES];
-    fh = [NSFileHandle fileHandleForWritingAtPath:path];
-    [fh seekToEndOfFile];
-    [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-    [fh closeFile];
-    NSLog(@"%@", line);
+    if (!fh) { [[NSData data] writeToFile:path atomically:YES]; fh = [NSFileHandle fileHandleForWritingAtPath:path]; }
+    if (fh) {
+        [fh seekToEndOfFile];
+        [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [fh closeFile];
+    }
 }
 
-
-// ---- 符号表直查（1.5.1 的 il2cpp_* 是本地符号，dlsym 看不到）----
-static const struct mach_header_64 *gHdr;
-static const char *gStrTab;
-static const struct nlist_64 *gSymTab;
-static uint32_t gSymCount;
-static uintptr_t gSlide;
-
-static void symtab_init(void) {
-    if (gHdr) return;
+static uintptr_t unity_base(void) {
+    if (gBase) return gBase;
     uint32_t n = _dyld_image_count();
     for (uint32_t i = 0; i < n; i++) {
         const char *nm = _dyld_get_image_name(i);
         if (!nm || !strstr(nm, "UnityFramework")) continue;
-        const struct mach_header_64 *h = (const struct mach_header_64 *)_dyld_get_image_header(i);
-        if (!h) continue;
-        gHdr = h;
-        const uint8_t *p = (const uint8_t *)(h + 1);
-        uintptr_t textVm = 0;
-        for (uint32_t c = 0; c < h->ncmds; c++) {
-            const struct load_command *lc = (const struct load_command *)p;
-            if (lc->cmd == LC_SEGMENT_64) {
-                const struct segment_command_64 *seg = (const struct segment_command_64 *)lc;
-                if (strcmp(seg->segname, "__TEXT") == 0) textVm = seg->vmaddr;
-            } else if (lc->cmd == LC_SYMTAB) {
-                const struct symtab_command *st = (const struct symtab_command *)lc;
-                gSymTab = (const struct nlist_64 *)((const uint8_t *)h + st->symoff);
-                gStrTab = (const char *)h + st->stroff;
-                gSymCount = st->nsyms;
-            }
-            p += lc->cmdsize;
-        }
-        gSlide = (uintptr_t)h - textVm;
-        lg(@"symtab: syms=%u slide=0x%lx", gSymCount, (unsigned long)gSlide);
-        return;
-    }
-}
-
-static uintptr_t sym_lookup(const char *name) {
-    symtab_init();
-    if (!gSymTab) return 0;
-    char want[160];
-    snprintf(want, sizeof(want), "_%s", name);
-    for (uint32_t i = 0; i < gSymCount; i++) {
-        uint32_t strx = gSymTab[i].n_un.n_strx;
-        if (!strx) continue;
-        const char *nm = gStrTab + strx;
-        if (strcmp(nm, want) == 0) return (uintptr_t)(gSymTab[i].n_value + gSlide);
+        gBase = (uintptr_t)_dyld_get_image_header(i);
+        lg(@"base=0x%lx", (unsigned long)gBase);
+        return gBase;
     }
     return 0;
 }
 
-static void *unity_handle(void) {
-    // 已经在进程里，直接按 dyld 镜像路径 dlopen（按名字 dlopen 会失败）
-    uint32_t n = _dyld_image_count();
-    for (uint32_t i = 0; i < n; i++) {
-        const char *name = _dyld_get_image_name(i);
-        if (!name) continue;
-        if (!strstr(name, "UnityFramework")) continue;
-        void *h = dlopen(name, RTLD_LAZY | RTLD_NOLOAD);
-        if (!h) h = dlopen(name, RTLD_LAZY);
-        if (h) { lg(@"unity image: %s", name); return h; }
-    }
-    return NULL;
+static void *api(uintptr_t off) { return (void *)(gBase + off); }
+
+static int init_once(void) {
+    if (gInited) return 1;
+    if (!unity_base()) { lg(@"no UnityFramework"); return 0; }
+    void *domain = ((void *(*)(void))api(A_DOMAIN_GET))();
+    if (!domain) { lg(@"domain=0"); return 0; }
+    void *asm_ = ((void *(*)(void *, const char *))api(A_ASM_OPEN))(domain, "Assembly-CSharp");
+    if (!asm_) { lg(@"assembly=0"); return 0; }
+    void *img = ((void *(*)(void *))api(A_ASM_IMAGE))(asm_);
+    if (!img) { lg(@"image=0"); return 0; }
+    void *k = ((void *(*)(void *, const char *, const char *))api(A_CLASS_FROM_NAME))(img, "", "PlayerSkeleton");
+    if (!k) { lg(@"class=0"); return 0; }
+    void *t = ((void *(*)(void *))api(A_CLASS_GET_TYPE))(k);
+    typeObj = ((void *(*)(void *))api(A_TYPE_GET_OBJ))(t);
+    gInited = 1;
+    lg(@"class=%p type=%p", k, typeObj);
+    return typeObj ? 1 : 0;
 }
 
-static void bind_once(void) {
-    if (gUnity) return;
-    gUnity = unity_handle();
-    if (!gUnity) {
-        static int tries = 0;
-        if (++tries % 20 == 1) lg(@"未找到 UnityFramework 镜像（第 %d 次）", tries);
-        return;
-    }
-#define B(x,y) y = (typeof(y))dlsym(gUnity, x)
-    B("il2cpp_domain_get", d_domain_get);
-    B("il2cpp_domain_get_assemblies", d_domain_asm);
-    B("il2cpp_assembly_get_image", d_asm_image);
-    B("il2cpp_class_from_name", d_class_from_name);
-    B("il2cpp_object_get_class", d_obj_class);
-    B("il2cpp_class_get_method_from_name", d_class_method);
-    B("il2cpp_runtime_invoke", d_invoke);
-    B("il2cpp_class_get_field_from_name", d_field_from);
-    B("il2cpp_image_get_class_count", d_img_count);
-    B("il2cpp_image_get_class", d_img_class);
-    B("il2cpp_class_get_name", d_class_name);
-    B("il2cpp_class_get_namespace", d_class_ns);
-    B("il2cpp_field_get_value", d_field_get);
-    B("il2cpp_class_get_type", d_class_type);
-    B("il2cpp_type_get_object", d_type_obj);
-    B("il2cpp_array_length", d_arr_len);
-#undef B
-    // 本地符号兜底
-    if (!d_domain_get)      d_domain_get      = (fn_domain_get)sym_lookup("il2cpp_domain_get");
-    if (!d_domain_asm)      d_domain_asm      = (fn_domain_asm)sym_lookup("il2cpp_domain_get_assemblies");
-    if (!d_asm_image)       d_asm_image       = (fn_asm_image)sym_lookup("il2cpp_assembly_get_image");
-    if (!d_class_from_name) d_class_from_name = (fn_class_from_name)sym_lookup("il2cpp_class_from_name");
-    if (!d_obj_class)       d_obj_class       = (fn_obj_class)sym_lookup("il2cpp_object_get_class");
-    if (!d_class_method)    d_class_method    = (fn_class_method)sym_lookup("il2cpp_class_get_method_from_name");
-    if (!d_invoke)          d_invoke          = (fn_runtime_invoke)sym_lookup("il2cpp_runtime_invoke");
-    if (!d_field_from)      d_field_from      = (fn_field_from_name)sym_lookup("il2cpp_class_get_field_from_name");
-    if (!d_field_get)       d_field_get       = (fn_field_get)sym_lookup("il2cpp_field_get_value");
-    if (!d_class_type)      d_class_type      = (fn_class_type)sym_lookup("il2cpp_class_get_type");
-    if (!d_type_obj)        d_type_obj        = (fn_type_obj)sym_lookup("il2cpp_type_get_object");
-    if (!d_arr_len)         d_arr_len         = (fn_arr_len)sym_lookup("il2cpp_array_length");
-    if (!d_img_count)       d_img_count       = (fn_img_class_count)sym_lookup("il2cpp_image_get_class_count");
-    if (!d_img_class)       d_img_class       = (fn_img_class)sym_lookup("il2cpp_image_get_class");
-    if (!d_class_name)      d_class_name      = (fn_class_name)sym_lookup("il2cpp_class_get_name");
-    if (!d_class_ns)        d_class_ns        = (fn_class_ns)sym_lookup("il2cpp_class_get_namespace");
-    lg(@"sym: domain=%p asms=%p cls=%p invoke=%p field=%p arrlen=%p",
-       d_domain_get, d_domain_asm, d_class_from_name, d_invoke, d_field, d_arr_len);
+static void *cam_main(void) {
+    static void *c;
+    if (!c) c = ((void *(*)(void))api(A_CAM_MAIN))();
+    return c;
 }
 
-static void *class_named(const char *name) {
-    if (!d_domain_get || !d_domain_asm || !d_class_from_name) return NULL;
-    void *dom = d_domain_get(); if (!dom) return NULL;
-    size_t n = 0; void **asms = d_domain_asm(dom, &n);
-    if (!asms) return NULL;
-    static const char *nss[] = { "", "ScarletWork.Game", "ScarletWork.Game.Net",
-                                 "ScarletWork.Game.Grenades", "ScarletWork", "UnityEngine" };
-    for (size_t i = 0; i < n; i++) {
-        void *img = d_asm_image(asms[i]); if (!img) continue;
-        for (int j = 0; j < 6; j++) {
-            void *k = d_class_from_name(img, nss[j], name);
-            if (k) return k;
-        }
-    }
-    // 兜底：直接遍历镜像里的类，比较名字（不管命名空间）
-    if (d_img_count && d_img_class && d_class_name) {
-        for (size_t i = 0; i < n; i++) {
-            void *img = d_asm_image(asms[i]); if (!img) continue;
-            size_t kc = d_img_count(img);
-            for (size_t c = 0; c < kc; c++) {
-                void *k = d_img_class(img, c); if (!k) continue;
-                const char *cn = d_class_name(k);
-                if (cn && strcmp(cn, name) == 0) {
-                    lg(@"class %s 命中（枚举）ns=%s", name,
-                       d_class_ns ? d_class_ns(k) : "?");
-                    return k;
-                }
-            }
-        }
-    }
-    static int once = 0;
-    if (!once) { once = 1; lg(@"class 未找到: %s（asm=%zu）", name, n); }
-    return NULL;
+static int project(void *cam, float x, float y, float z, float *ox, float *oy) {
+    if (!cam) return 0;
+    float in[3] = { x, y, z };
+    float res[3] = { 0, 0, 0 };
+    void (*w2s)(void *, float *, float *) = (void (*)(void *, float *, float *))api(A_W2S_INJ);
+    w2s(cam, in, res);
+    if (res[2] < 0.1f) return 0;
+    *ox = res[0]; *oy = res[1];
+    return 1;
 }
 
-static void *inst_field(void *inst, void *cls, const char *name) {
-    if (!inst || !cls || !d_field_from || !d_field_get) return NULL;
-    void *f = d_field_from(cls, name); if (!f) return NULL;
-    void *v = NULL; d_field_get(inst, f, &v); return v;
-}
-
-static void *tr_of(void *obj) {
-    if (!obj || !d_obj_class || !d_class_method) return obj;
-    void *k = d_obj_class(obj);
-    void *m = d_class_method(k, "get_transform", 0);
-    if (!m) return obj;
-    void *exc = NULL;
-    void *t = d_invoke(m, obj, NULL, &exc);
-    return (exc || !t) ? obj : t;
-}
-
-static int vec_of(void *obj, float out[3]) {
-    if (!obj || !d_obj_class || !d_class_method || !d_invoke) return 0;
-    obj = tr_of(obj);
-    void *k = d_obj_class(obj);
-    void *m = d_class_method(k, "get_position_Injected", 1);
-    if (!m) return 0;
+static int pos_of(void *tr, float *out) {
+    if (!tr) return 0;
     out[0] = out[1] = out[2] = 0;
-    void *args[1] = { out };
-    void *exc = NULL;
-    d_invoke(m, obj, args, &exc);
-    return exc ? 0 : (fabsf(out[0]) + fabsf(out[1]) + fabsf(out[2]) > 0.001f);
-}
-
-static int project(void *cam, void *w2s, float p[3], float out[2]) {
-    void *args[1] = { p };
-    void *exc = NULL;
-    void *r = d_invoke(w2s, cam, args, &exc);
-    if (exc || !r) return 0;
-    float *v = (float *)r;
-    if (v[2] < 0.1f) return 0;
-    CGFloat sc = [UIScreen mainScreen].scale ?: 2.0f;
-    (void)sc;
-    out[0] = v[0] / sc; out[1] = v[1] / sc;
+    void (*gp)(void *, float *) = (void (*)(void *, float *))api(A_GET_POS_INJ);
+    gp(tr, out);
     return 1;
 }
 
@@ -270,7 +116,7 @@ static int project(void *cam, void *w2s, float p[3], float out[2]) {
 }
 - (void)drawRect:(CGRect)r {
     CGContextRef c = UIGraphicsGetCurrentContext(); if (!c) return;
-    CGContextSetStrokeColorWithColor(c, [UIColor colorWithRed:0.9f green:0.25f blue:0.25f alpha:1].CGColor);
+    CGContextSetStrokeColorWithColor(c, [UIColor colorWithRed:0.9 green:0.25 blue:0.25 alpha:1].CGColor);
     CGContextSetLineWidth(c, 1.2f);
     for (NSValue *v in self.rects) CGContextStrokeRect(c, [v CGRectValue]);
 }
@@ -279,90 +125,54 @@ static int project(void *cam, void *w2s, float p[3], float out[2]) {
 @interface ESPTicker : NSObject
 @end
 @implementation ESPTicker
-- (void)tick:(CADisplayLink *)l { 
-    // 由外部函数驱动
-    extern void ESPTick(void);
-    ESPTick();
-}
+- (void)tick:(CADisplayLink *)l { extern void ESPTick(void); ESPTick(); }
 @end
-
-static void *local_skel;
 
 void ESPTick(void) {
     if (!gOverlay) return;
-    // 菜单状态：valentinoState -> checks -> vis_enemy_enabled / vis_enemy_bbox
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSDictionary *st = [ud objectForKey:@"valentinoState"];
     NSDictionary *checks = [st isKindOfClass:[NSDictionary class]] ? st[@"checks"] : nil;
-    static int decided = 0;
-    if (!decided) {
-        decided = 1;
-        lg(@"state=%@ checks.count=%lu", st ? @"ok" : @"nil", (unsigned long)checks.count);
-    }
-    if (![checks isKindOfClass:[NSDictionary class]]) {
-        gEnabled = 1;   // 菜单还没保存过状态时默认开启，先能看见框
-    } else {
+    int on = 1;
+    if ([checks isKindOfClass:[NSDictionary class]]) {
         id a = checks[@"vis_enemy_enabled"], b = checks[@"vis_enemy_bbox"];
-        gEnabled = (a && [a boolValue] && b && [b boolValue]) ? 1 : 0;
+        on = (a && [a boolValue] && b && [b boolValue]) ? 1 : 0;
     }
-    if (!gEnabled) { ESPView *v = (ESPView *)gOverlay; if (v.rects.count) { v.rects = [NSMutableArray array]; [v setNeedsDisplay]; } return; }
-    bind_once();
-    if (!cSkeleton) cSkeleton = class_named("PlayerSkeleton");
-    if (!cCamera) cCamera = class_named("Camera");
-    if (!cObject) cObject = class_named("Object");
-    static int once = 0;
-    if (!once) { once = 1; lg(@"unity=%p skel=%p cam=%p obj=%p", gUnity, cSkeleton, cCamera, cObject); }
-    if (!cSkeleton || !cCamera || !d_invoke) return;
-
-    // Camera.main
-    void *mMain = d_class_method(cCamera, "get_main", 0);
-    void *exc = NULL;
-    void *cam = mMain ? d_invoke(mMain, NULL, NULL, &exc) : NULL;
+    ESPView *v = (ESPView *)gOverlay;
+    if (!on) { if (v.rects.count) { v.rects = [NSMutableArray array]; [v setNeedsDisplay]; } return; }
+    if (!init_once()) return;
+    void *cam = cam_main();
     if (!cam) return;
-    void *w2s = d_class_method(cCamera, "WorldToScreenPoint", 1);
-    if (!w2s) return;
 
-    // FindObjectsOfType(PlayerSkeleton)
-    void *mFind = d_class_method(cObject, "FindObjectsOfType", 1);
-    if (!mFind || !d_class_type || !d_type_obj) return;
-    void *t = d_type_obj(d_class_type(cSkeleton));
-    if (!t) return;
-    void *args[1] = { t };
-    exc = NULL;
-    void *arr = d_invoke(mFind, NULL, args, &exc);
-    if (exc || !arr || !d_arr_len) return;
-    int n = (int)d_arr_len(arr);
-    if (n <= 0 || n > 64) return;
+    void *arr = ((void *(*)(void *))api(A_FIND_OBJS))(typeObj);
+    if (!arr) return;
+    size_t n = ((size_t (*)(void *))api(A_ARRAY_LEN))(arr);
+    if (!n || n > 64) return;
     void **el = (void **)((uint8_t *)arr + 0x20);
 
     CGFloat W = gOverlay.bounds.size.width, H = gOverlay.bounds.size.height;
+    CGFloat sc = [UIScreen mainScreen].scale ?: 2.0f;
     NSMutableArray *rects = [NSMutableArray array];
-    for (int i = 0; i < n; i++) {
+    for (size_t i = 0; i < n; i++) {
         void *sk = el[i]; if (!sk) continue;
-        void *skCls = d_obj_class ? d_obj_class(sk) : cSkeleton;
-        void *head = inst_field(sk, skCls, "_headBone");
-        if (!head) head = inst_field(sk, skCls, "_body");
-        void *headTr = head;
-        float hp[3];
-        if (!vec_of(headTr, hp)) continue;
-        void *pel = inst_field(sk, skCls, "_pelvisBone");
-        float pp[3];
-        if (!vec_of(pel, pp)) { pp[0]=hp[0]; pp[1]=hp[1]-1.7f; pp[2]=hp[2]; }
-        float hs[2], ps[2];
-        if (!project(cam, w2s, hp, hs)) continue;
-        if (!project(cam, w2s, pp, ps)) continue;
-        if (hs[0] < -W || hs[0] > W*2 || hs[1] < -H || hs[1] > H*2) continue;
-        CGFloat top = hs[1], bot = ps[1];
-        if (bot <= top) continue;
-        CGFloat hgt = bot - top;
-        CGFloat wid = hgt * 0.52f;
-        CGFloat x = hs[0] - wid * 0.5f;
-        CGRect box = CGRectMake(x, top, wid, hgt);
-        [rects addObject:[NSValue valueWithCGRect:box]];
+        void *body = ((void *(*)(void *))api(A_SKEL_GET_BODY))(sk);
+        if (!body) continue;
+        void *tr = ((void *(*)(void *))api(A_GET_TRANSFORM))(body);
+        float fp[3]; if (!pos_of(tr, fp)) continue;
+        float hx, hy, fx, fy;
+        if (!project(cam, fp[0], fp[1], fp[2], &fx, &fy)) continue;
+        if (!project(cam, fp[0], fp[1] + 1.75f, fp[2], &hx, &hy)) continue;
+        CGFloat sxf = fx / sc, syf = H - fy / sc;
+        CGFloat sxh = hx / sc, syh = H - hy / sc;
+        if (sxf < -W || sxf > W * 2 || syf < -H || syf > H * 2) continue;
+        CGFloat hgt = syf - syh; if (hgt < 8) continue;
+        CGFloat wid = hgt * 0.5f;
+        [rects addObject:[NSValue valueWithCGRect:CGRectMake(sxh - wid * 0.5f, syh, wid, hgt)]];
     }
-    ESPView *ov = (ESPView *)gOverlay;
-    ov.rects = rects;
-    [ov setNeedsDisplay];
+    v.rects = rects;
+    [v setNeedsDisplay];
+    static int logn = 0;
+    if (logn < 3) { logn++; lg(@"tick: skels=%zu boxes=%lu", n, (unsigned long)rects.count); }
 }
 
 void ESPBoxStart(void) {
@@ -371,7 +181,7 @@ void ESPBoxStart(void) {
         UIWindow *w = nil;
         for (UIWindow *cw in UIApplication.sharedApplication.windows) { if (!cw.hidden) { w = cw; break; } }
         if (!w) w = UIApplication.sharedApplication.keyWindow;
-        if (!w) { lg(@"无窗口"); return; }
+        if (!w) return;
         ESPView *v = [[ESPView alloc] initWithFrame:w.bounds];
         v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [w addSubview:v];
@@ -382,9 +192,8 @@ void ESPBoxStart(void) {
         lg(@"attached %.0fx%.0f", w.bounds.size.width, w.bounds.size.height);
     });
 }
-
-void ESPBoxStop(void) { gEnabled = 0; }
-void ESPBoxSetEnabled(int on) { gEnabled = on; lg(@"enabled=%d", on); }
+void ESPBoxStop(void) {}
+void ESPBoxSetEnabled(int on) { (void)on; }
 
 __attribute__((constructor))
 static void esp_ctor(void) {
