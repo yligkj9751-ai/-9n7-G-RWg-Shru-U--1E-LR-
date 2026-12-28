@@ -27,6 +27,8 @@
 #define A_CLASS_NS         0x0f1c5d8UL
 #define A_ROT_INJ          0x2efd678UL
 #define A_FOV              0x2eb9f1cUL
+#define A_L2W_INJ          0x2efdc30UL
+#define A_PROJ_INJ         0x2ebb118UL
 
 static int pos_of(void *tr, float *out);
 static uintptr_t gBase;
@@ -111,7 +113,7 @@ static void *cam_main(void) {
 }
 
 // 相机基（每帧缓存）
-static float camPos[3], camFwd[3], camUp[3], camRight[3], camFocal;
+static float camPos[3], camFwd[3], camUp[3], camRight[3], camFocalX, camFocalY;
 static int camReady;
 
 static void quat_rot(const float q[4], const float v[3], float out[3]) {
@@ -125,25 +127,33 @@ static void quat_rot(const float q[4], const float v[3], float out[3]) {
     out[2] = iz*w + iw*-z + ix*-y - iy*-x;
 }
 
-static int cam_setup(void *cam, CGFloat H) {
+static int cam_setup(void *cam, CGFloat W, CGFloat H) {
     if (!cam) return 0;
     void *tr = ((void *(*)(void *, void *))api(A_GET_TRANSFORM))(cam, NULL);
     if (!tr) return 0;
-    if (!pos_of(tr, camPos)) return 0;
-    float q[4] = { 0, 0, 0, 1 };
-    void (*gr)(void *, float *, void *) = (void (*)(void *, float *, void *))api(A_ROT_INJ);
-    gr(tr, q, NULL);
-    float f0[3] = { 0, 0, 1 }, u0[3] = { 0, 1, 0 }, r0[3] = { 1, 0, 0 };
-    quat_rot(q, f0, camFwd);
-    quat_rot(q, u0, camUp);
-    quat_rot(q, r0, camRight);
-    float fov = 60.0f;
-    float (*gf)(void *, void *) = (float (*)(void *, void *))api(A_FOV);
-    float v = gf(cam, NULL);
-    if (v > 5.0f && v < 170.0f) fov = v;
-    float half = (H * 0.5f) / tanf(fov * 0.5f * (float)M_PI / 180.0f);
-    camFocal = half;
+    float m[16] = {0};
+    void (*l2w)(void *, float *, void *) = (void (*)(void *, float *, void *))api(A_L2W_INJ);
+    l2w(tr, m, NULL);
+    // Unity 列主序：右=x 轴(0..2) 上=(4..6) 前=(8..10) 位置=(12..14)
+    camRight[0]=m[0]; camRight[1]=m[1]; camRight[2]=m[2];
+    camUp[0]=m[4];    camUp[1]=m[5];    camUp[2]=m[6];
+    camFwd[0]=m[8];   camFwd[1]=m[9];   camFwd[2]=m[10];
+    camPos[0]=m[12];  camPos[1]=m[13];  camPos[2]=m[14];
+
+    float P[16] = {0};
+    void (*pj)(void *, float *, void *) = (void (*)(void *, float *, void *))api(A_PROJ_INJ);
+    pj(cam, P, NULL);
+    float fx = (float)(W * 0.5f) * P[0];
+    float fy = (float)(H * 0.5f) * P[5];
+    if (!(fx > 5.0f && fx < 4000.0f)) fx = (float)(H * 0.5f) * 1.732f;
+    if (!(fy > 5.0f && fy < 4000.0f)) fy = (float)(H * 0.5f) * 1.732f;
+    camFocalX = fx; camFocalY = fy;
     camReady = 1;
+    static int once = 0;
+    if (!once) { once = 1;
+        lg(@"cam pos=%.1f,%.1f,%.1f fwd=%.2f,%.2f,%.2f focal=%.1f/%.1f",
+           camPos[0], camPos[1], camPos[2], camFwd[0], camFwd[1], camFwd[2], fx, fy);
+    }
     return 1;
 }
 
@@ -154,8 +164,8 @@ static int project(float x, float y, float z, float *ox, float *oy) {
     if (zc < 0.15f) return 0;
     float xc = rel[0]*camRight[0] + rel[1]*camRight[1] + rel[2]*camRight[2];
     float yc = rel[0]*camUp[0] + rel[1]*camUp[1] + rel[2]*camUp[2];
-    *ox = xc / zc * camFocal;
-    *oy = yc / zc * camFocal;
+    *ox = xc / zc * camFocalX;
+    *oy = yc / zc * camFocalY;
     return 1;
 }
 
@@ -210,7 +220,7 @@ void ESPTick(void) {
     void *cam = cam_main();
     if (!cam) return;
     camReady = 0;
-    cam_setup(cam, gOverlay.bounds.size.height);
+    cam_setup(cam, gOverlay.bounds.size.width, gOverlay.bounds.size.height);
 
     lg(@"before FindObjectsOfType");
     void *arr = ((void *(*)(void *, void *))api(A_FIND_OBJS))(typeObj, NULL);
