@@ -257,8 +257,16 @@ void ESPTick(void) {
     }
     v.rects = rects;
     [v setNeedsDisplay];
-    static int logn = 0;
-    if (logn < 3) { logn++; lg(@"tick: skels=%zu boxes=%lu", n, (unsigned long)rects.count); }
+    static int frame = 0;
+    frame++;
+    if (frame % 60 == 1) {
+        NSString *smp = @"-";
+        if (rects.count) smp = NSStringFromCGRect([rects[0] CGRectValue]);
+        lg(@"tick: skels=%zu boxes=%lu first=%@ win=%.0fx%.0f lvl=%.0f",
+           n, (unsigned long)rects.count, smp,
+           gOverlay.window.bounds.size.width, gOverlay.window.bounds.size.height,
+           gOverlay.window.windowLevel);
+    }
 }
 
 void ESPBoxStart(void) {
