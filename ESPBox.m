@@ -5,6 +5,8 @@
 #include <math.h>
 #include <string.h>
 #include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #include "ESPBox.h"
 
 typedef void  *(*fn_domain_get)(void);
@@ -63,6 +65,58 @@ static void lg(NSString *f, ...) {
     NSLog(@"%@", line);
 }
 
+
+// ---- 符号表直查（1.5.1 的 il2cpp_* 是本地符号，dlsym 看不到）----
+static const struct mach_header_64 *gHdr;
+static const char *gStrTab;
+static const struct nlist_64 *gSymTab;
+static uint32_t gSymCount;
+static uintptr_t gSlide;
+
+static void symtab_init(void) {
+    if (gHdr) return;
+    uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; i++) {
+        const char *nm = _dyld_get_image_name(i);
+        if (!nm || !strstr(nm, "UnityFramework")) continue;
+        const struct mach_header_64 *h = (const struct mach_header_64 *)_dyld_get_image_header(i);
+        if (!h) continue;
+        gHdr = h;
+        const uint8_t *p = (const uint8_t *)(h + 1);
+        uintptr_t textVm = 0;
+        for (uint32_t c = 0; c < h->ncmds; c++) {
+            const struct load_command *lc = (const struct load_command *)p;
+            if (lc->cmd == LC_SEGMENT_64) {
+                const struct segment_command_64 *seg = (const struct segment_command_64 *)lc;
+                if (strcmp(seg->segname, "__TEXT") == 0) textVm = seg->vmaddr;
+            } else if (lc->cmd == LC_SYMTAB) {
+                const struct symtab_command *st = (const struct symtab_command *)lc;
+                gSymTab = (const struct nlist_64 *)((const uint8_t *)h + st->symoff);
+                gStrTab = (const char *)h + st->stroff;
+                gSymCount = st->nsyms;
+            }
+            p += lc->cmdsize;
+        }
+        gSlide = (uintptr_t)h - textVm;
+        lg(@"symtab: syms=%u slide=0x%lx", gSymCount, (unsigned long)gSlide);
+        return;
+    }
+}
+
+static uintptr_t sym_lookup(const char *name) {
+    symtab_init();
+    if (!gSymTab) return 0;
+    char want[160];
+    snprintf(want, sizeof(want), "_%s", name);
+    for (uint32_t i = 0; i < gSymCount; i++) {
+        uint32_t strx = gSymTab[i].n_un.n_strx;
+        if (!strx) continue;
+        const char *nm = gStrTab + strx;
+        if (strcmp(nm, want) == 0) return (uintptr_t)(gSymTab[i].n_value + gSlide);
+    }
+    return 0;
+}
+
 static void *unity_handle(void) {
     // 已经在进程里，直接按 dyld 镜像路径 dlopen（按名字 dlopen 会失败）
     uint32_t n = _dyld_image_count();
@@ -103,6 +157,23 @@ static void bind_once(void) {
     B("il2cpp_type_get_object", d_type_obj);
     B("il2cpp_array_length", d_arr_len);
 #undef B
+    // 本地符号兜底
+    if (!d_domain_get)      d_domain_get      = (fn_domain_get)sym_lookup("il2cpp_domain_get");
+    if (!d_domain_asm)      d_domain_asm      = (fn_domain_asm)sym_lookup("il2cpp_domain_get_assemblies");
+    if (!d_asm_image)       d_asm_image       = (fn_asm_image)sym_lookup("il2cpp_assembly_get_image");
+    if (!d_class_from_name) d_class_from_name = (fn_class_from_name)sym_lookup("il2cpp_class_from_name");
+    if (!d_obj_class)       d_obj_class       = (fn_obj_class)sym_lookup("il2cpp_object_get_class");
+    if (!d_class_method)    d_class_method    = (fn_class_method)sym_lookup("il2cpp_class_get_method_from_name");
+    if (!d_invoke)          d_invoke          = (fn_runtime_invoke)sym_lookup("il2cpp_runtime_invoke");
+    if (!d_field_from)      d_field_from      = (fn_field_from_name)sym_lookup("il2cpp_class_get_field_from_name");
+    if (!d_field_get)       d_field_get       = (fn_field_get)sym_lookup("il2cpp_field_get_value");
+    if (!d_class_type)      d_class_type      = (fn_class_type)sym_lookup("il2cpp_class_get_type");
+    if (!d_type_obj)        d_type_obj        = (fn_type_obj)sym_lookup("il2cpp_type_get_object");
+    if (!d_arr_len)         d_arr_len         = (fn_arr_len)sym_lookup("il2cpp_array_length");
+    if (!d_img_count)       d_img_count       = (fn_img_class_count)sym_lookup("il2cpp_image_get_class_count");
+    if (!d_img_class)       d_img_class       = (fn_img_class)sym_lookup("il2cpp_image_get_class");
+    if (!d_class_name)      d_class_name      = (fn_class_name)sym_lookup("il2cpp_class_get_name");
+    if (!d_class_ns)        d_class_ns        = (fn_class_ns)sym_lookup("il2cpp_class_get_namespace");
     lg(@"sym: domain=%p asms=%p cls=%p invoke=%p field=%p arrlen=%p",
        d_domain_get, d_domain_asm, d_class_from_name, d_invoke, d_field, d_arr_len);
 }
