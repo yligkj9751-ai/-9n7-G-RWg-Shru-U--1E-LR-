@@ -39,9 +39,17 @@ static int gEnabled, gBoxKey;
 
 static void lg(NSString *f, ...) {
     va_list a; va_start(a, f);
-    NSString *s = [[NSString alloc] initWithFormat:f arguments:a];
+    NSString *msg = [[NSString alloc] initWithFormat:f arguments:a];
     va_end(a);
-    NSLog(@"[ESP] %@", s);
+    NSString *line = [NSString stringWithFormat:@"[ESP] %@\n", msg];
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/esp_log.txt"];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!fh) [[NSData data] writeToFile:path atomically:YES];
+    fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    [fh seekToEndOfFile];
+    [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+    [fh closeFile];
+    NSLog(@"%@", line);
 }
 
 static void bind_once(void) {
@@ -155,9 +163,21 @@ static void *local_skel;
 
 void ESPTick(void) {
     if (!gOverlay) return;
-    // 菜单键：视觉 → 敌人 → Enabled / Bounding box
+    // 菜单状态：valentinoState -> checks -> vis_enemy_enabled / vis_enemy_bbox
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    gEnabled = ([ud boolForKey:@"vis_enemy_enabled"] && [ud boolForKey:@"vis_enemy_bbox"]) ? 1 : 0;
+    NSDictionary *st = [ud objectForKey:@"valentinoState"];
+    NSDictionary *checks = [st isKindOfClass:[NSDictionary class]] ? st[@"checks"] : nil;
+    static int decided = 0;
+    if (!decided) {
+        decided = 1;
+        lg(@"state=%@ checks.count=%lu", st ? @"ok" : @"nil", (unsigned long)checks.count);
+    }
+    if (![checks isKindOfClass:[NSDictionary class]]) {
+        gEnabled = 1;   // 菜单还没保存过状态时默认开启，先能看见框
+    } else {
+        id a = checks[@"vis_enemy_enabled"], b = checks[@"vis_enemy_bbox"];
+        gEnabled = (a && [a boolValue] && b && [b boolValue]) ? 1 : 0;
+    }
     if (!gEnabled) { ESPView *v = (ESPView *)gOverlay; if (v.rects.count) { v.rects = [NSMutableArray array]; [v setNeedsDisplay]; } return; }
     bind_once();
     if (!cSkeleton) cSkeleton = class_named("PlayerSkeleton");
