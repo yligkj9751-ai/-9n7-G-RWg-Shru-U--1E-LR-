@@ -19,6 +19,11 @@ typedef void   (*fn_field_get)(void *, void *, void *);
 typedef void  *(*fn_class_type)(void *);
 typedef void  *(*fn_type_obj)(void *);
 typedef size_t (*fn_arr_len)(void *);
+typedef void  *(*fn_field_from_name)(void *, const char *);
+typedef size_t (*fn_img_class_count)(void *);
+typedef void  *(*fn_img_class)(void *, size_t);
+typedef const char *(*fn_class_name)(void *);
+typedef const char *(*fn_class_ns)(void *);
 
 static fn_domain_get      d_domain_get;
 static fn_domain_asm      d_domain_asm;
@@ -32,6 +37,11 @@ static fn_field_get       d_field_get;
 static fn_class_type      d_class_type;
 static fn_type_obj        d_type_obj;
 static fn_arr_len         d_arr_len;
+static fn_field_from_name d_field_from;
+static fn_img_class_count d_img_count;
+static fn_img_class       d_img_class;
+static fn_class_name      d_class_name;
+static fn_class_ns        d_class_ns;
 
 static void *gUnity, *cSkeleton, *cCamera, *cObject;
 static UIView *gOverlay;
@@ -83,7 +93,11 @@ static void bind_once(void) {
     B("il2cpp_object_get_class", d_obj_class);
     B("il2cpp_class_get_method_from_name", d_class_method);
     B("il2cpp_runtime_invoke", d_invoke);
-    B("il2cpp_field_class_get", d_field);
+    B("il2cpp_class_get_field_from_name", d_field_from);
+    B("il2cpp_image_get_class_count", d_img_count);
+    B("il2cpp_image_get_class", d_img_class);
+    B("il2cpp_class_get_name", d_class_name);
+    B("il2cpp_class_get_namespace", d_class_ns);
     B("il2cpp_field_get_value", d_field_get);
     B("il2cpp_class_get_type", d_class_type);
     B("il2cpp_type_get_object", d_type_obj);
@@ -107,14 +121,30 @@ static void *class_named(const char *name) {
             if (k) return k;
         }
     }
+    // 兜底：直接遍历镜像里的类，比较名字（不管命名空间）
+    if (d_img_count && d_img_class && d_class_name) {
+        for (size_t i = 0; i < n; i++) {
+            void *img = d_asm_image(asms[i]); if (!img) continue;
+            size_t kc = d_img_count(img);
+            for (size_t c = 0; c < kc; c++) {
+                void *k = d_img_class(img, c); if (!k) continue;
+                const char *cn = d_class_name(k);
+                if (cn && strcmp(cn, name) == 0) {
+                    lg(@"class %s 命中（枚举）ns=%s", name,
+                       d_class_ns ? d_class_ns(k) : "?");
+                    return k;
+                }
+            }
+        }
+    }
     static int once = 0;
     if (!once) { once = 1; lg(@"class 未找到: %s（asm=%zu）", name, n); }
     return NULL;
 }
 
 static void *inst_field(void *inst, void *cls, const char *name) {
-    if (!inst || !cls || !d_field || !d_field_get) return NULL;
-    void *f = d_field(cls, name); if (!f) return NULL;
+    if (!inst || !cls || !d_field_from || !d_field_get) return NULL;
+    void *f = d_field_from(cls, name); if (!f) return NULL;
     void *v = NULL; d_field_get(inst, f, &v); return v;
 }
 
