@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <math.h>
 #include <string.h>
+#include <mach-o/dyld.h>
 #include "ESPBox.h"
 
 typedef void  *(*fn_domain_get)(void);
@@ -52,11 +53,28 @@ static void lg(NSString *f, ...) {
     NSLog(@"%@", line);
 }
 
+static void *unity_handle(void) {
+    // 已经在进程里，直接按 dyld 镜像路径 dlopen（按名字 dlopen 会失败）
+    uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (!name) continue;
+        if (!strstr(name, "UnityFramework")) continue;
+        void *h = dlopen(name, RTLD_LAZY | RTLD_NOLOAD);
+        if (!h) h = dlopen(name, RTLD_LAZY);
+        if (h) { lg(@"unity image: %s", name); return h; }
+    }
+    return NULL;
+}
+
 static void bind_once(void) {
     if (gUnity) return;
-    const char *paths[] = { "UnityFramework", "Frameworks/UnityFramework.framework/UnityFramework" };
-    for (int i = 0; i < 2 && !gUnity; i++) gUnity = dlopen(paths[i], RTLD_LAZY);
-    if (!gUnity) return;
+    gUnity = unity_handle();
+    if (!gUnity) {
+        static int tries = 0;
+        if (++tries % 20 == 1) lg(@"未找到 UnityFramework 镜像（第 %d 次）", tries);
+        return;
+    }
 #define B(x,y) y = (typeof(y))dlsym(gUnity, x)
     B("il2cpp_domain_get", d_domain_get);
     B("il2cpp_domain_get_assemblies", d_domain_asm);
