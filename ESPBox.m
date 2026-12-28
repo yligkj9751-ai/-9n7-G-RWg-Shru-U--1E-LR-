@@ -89,6 +89,8 @@ static void bind_once(void) {
     B("il2cpp_type_get_object", d_type_obj);
     B("il2cpp_array_length", d_arr_len);
 #undef B
+    lg(@"sym: domain=%p asms=%p cls=%p invoke=%p field=%p arrlen=%p",
+       d_domain_get, d_domain_asm, d_class_from_name, d_invoke, d_field, d_arr_len);
 }
 
 static void *class_named(const char *name) {
@@ -96,11 +98,17 @@ static void *class_named(const char *name) {
     void *dom = d_domain_get(); if (!dom) return NULL;
     size_t n = 0; void **asms = d_domain_asm(dom, &n);
     if (!asms) return NULL;
+    static const char *nss[] = { "", "ScarletWork.Game", "ScarletWork.Game.Net",
+                                 "ScarletWork.Game.Grenades", "ScarletWork", "UnityEngine" };
     for (size_t i = 0; i < n; i++) {
         void *img = d_asm_image(asms[i]); if (!img) continue;
-        void *k = d_class_from_name(img, "", name);
-        if (k) return k;
+        for (int j = 0; j < 6; j++) {
+            void *k = d_class_from_name(img, nss[j], name);
+            if (k) return k;
+        }
     }
+    static int once = 0;
+    if (!once) { once = 1; lg(@"class 未找到: %s（asm=%zu）", name, n); }
     return NULL;
 }
 
