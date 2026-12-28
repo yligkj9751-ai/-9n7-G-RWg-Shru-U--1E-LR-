@@ -21,6 +21,10 @@
 #define A_GET_TRANSFORM    0x2ef2860UL
 #define A_GET_POS_INJ      0x2efd0d8UL
 #define A_SKEL_GET_BODY    0x14f60acUL
+#define A_IMG_CLASS_COUNT  0x0f1c8d0UL
+#define A_IMG_CLASS        0x0f1c8e8UL
+#define A_CLASS_NAME       0x0f1c5d4UL
+#define A_CLASS_NS         0x0f1c5d8UL
 
 static uintptr_t gBase;
 static void *typeObj;
@@ -68,7 +72,28 @@ static int init_once(void) {
     void *img = ((void *(*)(void *))api(A_ASM_IMAGE))(asm_);
     if (!img) { lg(@"image=0"); return 0; }
     void *k = ((void *(*)(void *, const char *, const char *))api(A_CLASS_FROM_NAME))(img, "", "PlayerSkeleton");
-    if (!k) { lg(@"class=0"); return 0; }
+    if (!k) {
+        // 按类名枚举镜像，绕开命名空间
+        size_t kc = ((size_t (*)(void *))api(A_IMG_CLASS_COUNT))(img);
+        const char *(*nm_of)(void *) = (const char *(*)(void *))api(A_CLASS_NAME);
+        const char *(*ns_of)(void *) = (const char *(*)(void *))api(A_CLASS_NS);
+        for (size_t i = 0; i < kc; i++) {
+            void *c = ((void *(*)(void *, size_t))api(A_IMG_CLASS))(img, i);
+            if (!c) continue;
+            const char *cn = nm_of(c);
+            if (cn && strcmp(cn, "PlayerSkeleton") == 0) {
+                k = c;
+                lg(@"enum 命中 PlayerSkeleton ns=%s", ns_of ? ns_of(c) : "?");
+                break;
+            }
+        }
+    }
+    if (!k) {
+        static time_t last = 0;
+        time_t now = time(NULL);
+        if (now - last > 2) { last = now; lg(@"class=0（枚举也没找到）"); }
+        return 0;
+    }
     void *t = ((void *(*)(void *))api(A_CLASS_GET_TYPE))(k);
     typeObj = ((void *(*)(void *))api(A_TYPE_GET_OBJ))(t);
     gInited = 1;
