@@ -5,29 +5,44 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build valentino
+      - name: 构建
         run: |
           set -eo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -y -q clang lld git
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git sdks
-          cd sdks
-          git sparse-checkout set iPhoneOS16.5.sdk || git sparse-checkout set iPhoneOS14.5.sdk
-          cd ..
-          SDK=$(ls -d "$PWD"/sdks/iPhoneOS*.sdk | head -1)
-          echo "SDK=$SDK"
-          clang -target arm64-apple-ios14.0 -arch arm64 -isysroot "$SDK" \
-            -fobjc-arc -fblocks -O2 -dynamiclib -fuse-ld=lld \
-            -Wl,-undefined,dynamic_lookup \
-            -F"$SDK/System/Library/Frameworks" -L"$SDK/usr/lib" \
-            -framework Foundation -framework UIKit \
-            -install_name @executable_path/Frameworks/valentino.dylib \
-            -o valentino.dylib Menu.m
-          file valentino.dylib
-          ls -la valentino.dylib
-      - name: Upload dylib
-        uses: actions/upload-artifact@v4
+          {
+            echo '>>> 工具'
+            sudo apt-get update -q
+            sudo apt-get install -y -q clang lld git
+            echo '>>> SDK'
+            git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git sdks
+            cd sdks
+            git sparse-checkout set iPhoneOS16.5.sdk 2>/dev/null || git sparse-checkout set --no-cone 'iPhoneOS*.sdk'
+            cd ..
+            SDK=$(ls -d "$PWD"/sdks/iPhoneOS*.sdk | head -1)
+            echo "SDK=$SDK"
+            echo '>>> 编译'
+            BASE="-target arm64-apple-ios14.0 -isysroot $SDK -fobjc-arc -O2 -fblocks -I."
+            F="$BASE -include stdio.h -include dispatch/dispatch.h -include pthread.h -include unistd.h"
+            OBJS=
+            for f in *.m; do
+              echo "compile $f"
+              clang -c $F "$f" -o "${f%.m}.o"
+              OBJS="$OBJS ${f%.m}.o"
+            done
+            echo '>>> 链接'
+            clang++ -dynamiclib -fuse-ld=lld -Wl,-undefined,dynamic_lookup \
+              -target arm64-apple-ios14.0 -isysroot "$SDK" \
+              -framework Foundation -framework UIKit -framework CoreText -framework QuartzCore -framework Metal -framework MetalKit \
+              -install_name @executable_path/Frameworks/Valentino.dylib \
+              $OBJS -o Valentino.dylib
+            file Valentino.dylib
+          } 2>&1 | tee build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: valentino
-          path: valentino.dylib
-          if-no-files-found: error
+          name: build-log
+          path: build.log
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Valentino-dylib
+          path: Valentino.dylib
