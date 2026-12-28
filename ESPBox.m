@@ -25,7 +25,10 @@
 #define A_IMG_CLASS        0x0f1c8e8UL
 #define A_CLASS_NAME       0x0f1c5d4UL
 #define A_CLASS_NS         0x0f1c5d8UL
+#define A_ROT_INJ          0x2efd678UL
+#define A_FOV              0x2eb9f1cUL
 
+static int pos_of(void *tr, float *out);
 static uintptr_t gBase;
 static void *typeObj;
 static UIView *gOverlay;
@@ -107,15 +110,52 @@ static void *cam_main(void) {
     return c;
 }
 
-static int project(void *cam, float x, float y, float z, float *ox, float *oy) {
+// 相机基（每帧缓存）
+static float camPos[3], camFwd[3], camUp[3], camRight[3], camFocal;
+static int camReady;
+
+static void quat_rot(const float q[4], const float v[3], float out[3]) {
+    float x = q[0], y = q[1], z = q[2], w = q[3];
+    float ix =  w*v[0] + y*v[2] - z*v[1];
+    float iy =  w*v[1] + z*v[0] - x*v[2];
+    float iz =  w*v[2] + x*v[1] - y*v[0];
+    float iw = -x*v[0] - y*v[1] - z*v[2];
+    out[0] = ix*w + iw*-x + iy*-z - iz*-y;
+    out[1] = iy*w + iw*-y + iz*-x - ix*-z;
+    out[2] = iz*w + iw*-z + ix*-y - iy*-x;
+}
+
+static int cam_setup(void *cam, CGFloat H) {
     if (!cam) return 0;
-    float in[3] = { x, y, z };
-    float res[3] = { 0, 0, 0 };
-    void (*w2s)(void *, float *, float *, void *) =
-        (void (*)(void *, float *, float *, void *))api(A_W2S_INJ);
-    w2s(cam, in, res, NULL);
-    if (res[2] < 0.1f) return 0;
-    *ox = res[0]; *oy = res[1];
+    void *tr = ((void *(*)(void *, void *))api(A_GET_TRANSFORM))(cam, NULL);
+    if (!tr) return 0;
+    if (!pos_of(tr, camPos)) return 0;
+    float q[4] = { 0, 0, 0, 1 };
+    void (*gr)(void *, float *, void *) = (void (*)(void *, float *, void *))api(A_ROT_INJ);
+    gr(tr, q, NULL);
+    float f0[3] = { 0, 0, 1 }, u0[3] = { 0, 1, 0 }, r0[3] = { 1, 0, 0 };
+    quat_rot(q, f0, camFwd);
+    quat_rot(q, u0, camUp);
+    quat_rot(q, r0, camRight);
+    float fov = 60.0f;
+    float (*gf)(void *, void *) = (float (*)(void *, void *))api(A_FOV);
+    float v = gf(cam, NULL);
+    if (v > 5.0f && v < 170.0f) fov = v;
+    float half = (H * 0.5f) / tanf(fov * 0.5f * (float)M_PI / 180.0f);
+    camFocal = half;
+    camReady = 1;
+    return 1;
+}
+
+static int project(float x, float y, float z, float *ox, float *oy) {
+    if (!camReady) return 0;
+    float rel[3] = { x - camPos[0], y - camPos[1], z - camPos[2] };
+    float zc = rel[0]*camFwd[0] + rel[1]*camFwd[1] + rel[2]*camFwd[2];
+    if (zc < 0.15f) return 0;
+    float xc = rel[0]*camRight[0] + rel[1]*camRight[1] + rel[2]*camRight[2];
+    float yc = rel[0]*camUp[0] + rel[1]*camUp[1] + rel[2]*camUp[2];
+    *ox = xc / zc * camFocal;
+    *oy = yc / zc * camFocal;
     return 1;
 }
 
@@ -169,6 +209,8 @@ void ESPTick(void) {
     if (!init_once()) return;
     void *cam = cam_main();
     if (!cam) return;
+    camReady = 0;
+    cam_setup(cam, gOverlay.bounds.size.height);
 
     lg(@"before FindObjectsOfType");
     void *arr = ((void *(*)(void *, void *))api(A_FIND_OBJS))(typeObj, NULL);
@@ -194,10 +236,10 @@ void ESPTick(void) {
         float fp[3]; if (!pos_of(tr, fp)) continue;
         if (i < 2) lg(@"iter%zu pos=%.2f,%.2f,%.2f", i, fp[0], fp[1], fp[2]);
         float hx, hy, fx, fy;
-        if (!project(cam, fp[0], fp[1], fp[2], &fx, &fy)) continue;
-        if (!project(cam, fp[0], fp[1] + 1.75f, fp[2], &hx, &hy)) continue;
-        CGFloat sxf = fx / sc, syf = H - fy / sc;
-        CGFloat sxh = hx / sc, syh = H - hy / sc;
+        if (!project(fp[0], fp[1], fp[2], &fx, &fy)) continue;
+        if (!project(fp[0], fp[1] + 1.75f, fp[2], &hx, &hy)) continue;
+        CGFloat sxf = W * 0.5f + fx / sc, syf = H * 0.5f - fy / sc;
+        CGFloat sxh = W * 0.5f + hx / sc, syh = H * 0.5f - hy / sc;
         if (sxf < -W || sxf > W * 2 || syf < -H || syf > H * 2) continue;
         CGFloat hgt = syf - syh; if (hgt < 8) continue;
         CGFloat wid = hgt * 0.5f;
