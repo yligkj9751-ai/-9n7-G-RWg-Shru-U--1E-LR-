@@ -1,0 +1,246 @@
+// ESPBox.m — 敌人方框透视（纯反射读取 + 覆盖层绘制）
+#import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
+#include <dlfcn.h>
+#include <math.h>
+#include <string.h>
+#include "ESPBox.h"
+
+typedef void  *(*fn_domain_get)(void);
+typedef void **(*fn_domain_asm)(void *, size_t *);
+typedef void  *(*fn_asm_image)(void *);
+typedef void  *(*fn_class_from_name)(void *, const char *, const char *);
+typedef void  *(*fn_obj_class)(void *);
+typedef void  *(*fn_class_method)(void *, const char *, int);
+typedef void  *(*fn_runtime_invoke)(void *, void *, void **, void **);
+typedef void  *(*fn_field)(void *, const char *);
+typedef void   (*fn_field_get)(void *, void *, void *);
+typedef void  *(*fn_class_type)(void *);
+typedef void  *(*fn_type_obj)(void *);
+typedef size_t (*fn_arr_len)(void *);
+
+static fn_domain_get      d_domain_get;
+static fn_domain_asm      d_domain_asm;
+static fn_asm_image       d_asm_image;
+static fn_class_from_name d_class_from_name;
+static fn_obj_class       d_obj_class;
+static fn_class_method    d_class_method;
+static fn_runtime_invoke  d_invoke;
+static fn_field           d_field;
+static fn_field_get       d_field_get;
+static fn_class_type      d_class_type;
+static fn_type_obj        d_type_obj;
+static fn_arr_len         d_arr_len;
+
+static void *gUnity, *cSkeleton, *cCamera, *cObject;
+static UIView *gOverlay;
+static CADisplayLink *gLink;
+static int gEnabled, gBoxKey;
+
+static void lg(NSString *f, ...) {
+    va_list a; va_start(a, f);
+    NSString *s = [[NSString alloc] initWithFormat:f arguments:a];
+    va_end(a);
+    NSLog(@"[ESP] %@", s);
+}
+
+static void bind_once(void) {
+    if (gUnity) return;
+    const char *paths[] = { "UnityFramework", "Frameworks/UnityFramework.framework/UnityFramework" };
+    for (int i = 0; i < 2 && !gUnity; i++) gUnity = dlopen(paths[i], RTLD_LAZY);
+    if (!gUnity) return;
+#define B(x,y) y = (typeof(y))dlsym(gUnity, x)
+    B("il2cpp_domain_get", d_domain_get);
+    B("il2cpp_domain_get_assemblies", d_domain_asm);
+    B("il2cpp_assembly_get_image", d_asm_image);
+    B("il2cpp_class_from_name", d_class_from_name);
+    B("il2cpp_object_get_class", d_obj_class);
+    B("il2cpp_class_get_method_from_name", d_class_method);
+    B("il2cpp_runtime_invoke", d_invoke);
+    B("il2cpp_field_class_get", d_field);
+    B("il2cpp_field_get_value", d_field_get);
+    B("il2cpp_class_get_type", d_class_type);
+    B("il2cpp_type_get_object", d_type_obj);
+    B("il2cpp_array_length", d_arr_len);
+#undef B
+}
+
+static void *class_named(const char *name) {
+    if (!d_domain_get || !d_domain_asm || !d_class_from_name) return NULL;
+    void *dom = d_domain_get(); if (!dom) return NULL;
+    size_t n = 0; void **asms = d_domain_asm(dom, &n);
+    if (!asms) return NULL;
+    for (size_t i = 0; i < n; i++) {
+        void *img = d_asm_image(asms[i]); if (!img) continue;
+        void *k = d_class_from_name(img, "", name);
+        if (k) return k;
+    }
+    return NULL;
+}
+
+static void *inst_field(void *inst, void *cls, const char *name) {
+    if (!inst || !cls || !d_field || !d_field_get) return NULL;
+    void *f = d_field(cls, name); if (!f) return NULL;
+    void *v = NULL; d_field_get(inst, f, &v); return v;
+}
+
+static void *tr_of(void *obj) {
+    if (!obj || !d_obj_class || !d_class_method) return obj;
+    void *k = d_obj_class(obj);
+    void *m = d_class_method(k, "get_transform", 0);
+    if (!m) return obj;
+    void *exc = NULL;
+    void *t = d_invoke(m, obj, NULL, &exc);
+    return (exc || !t) ? obj : t;
+}
+
+static int vec_of(void *obj, float out[3]) {
+    if (!obj || !d_obj_class || !d_class_method || !d_invoke) return 0;
+    obj = tr_of(obj);
+    void *k = d_obj_class(obj);
+    void *m = d_class_method(k, "get_position_Injected", 1);
+    if (!m) return 0;
+    out[0] = out[1] = out[2] = 0;
+    void *args[1] = { out };
+    void *exc = NULL;
+    d_invoke(m, obj, args, &exc);
+    return exc ? 0 : (fabsf(out[0]) + fabsf(out[1]) + fabsf(out[2]) > 0.001f);
+}
+
+static int project(void *cam, void *w2s, float p[3], float out[2]) {
+    void *args[1] = { p };
+    void *exc = NULL;
+    void *r = d_invoke(w2s, cam, args, &exc);
+    if (exc || !r) return 0;
+    float *v = (float *)r;
+    if (v[2] < 0.1f) return 0;
+    CGFloat sc = [UIScreen mainScreen].scale ?: 2.0f;
+    (void)sc;
+    out[0] = v[0] / sc; out[1] = v[1] / sc;
+    return 1;
+}
+
+@interface ESPView : UIView
+@property (nonatomic, strong) NSMutableArray *rects;
+@end
+@implementation ESPView
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.userInteractionEnabled = NO;
+        self.opaque = NO;
+        self.rects = [NSMutableArray array];
+    }
+    return self;
+}
+- (void)drawRect:(CGRect)r {
+    CGContextRef c = UIGraphicsGetCurrentContext(); if (!c) return;
+    CGContextSetStrokeColorWithColor(c, [UIColor colorWithRed:0.9f green:0.25f blue:0.25f alpha:1].CGColor);
+    CGContextSetLineWidth(c, 1.2f);
+    for (NSValue *v in self.rects) CGContextStrokeRect(c, [v CGRectValue]);
+}
+@end
+
+@interface ESPTicker : NSObject
+@end
+@implementation ESPTicker
+- (void)tick:(CADisplayLink *)l { 
+    // 由外部函数驱动
+    extern void ESPTick(void);
+    ESPTick();
+}
+@end
+
+static void *local_skel;
+
+void ESPTick(void) {
+    if (!gOverlay) return;
+    // 菜单键：视觉 → 敌人 → Enabled / Bounding box
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    gEnabled = ([ud boolForKey:@"vis_enemy_enabled"] && [ud boolForKey:@"vis_enemy_bbox"]) ? 1 : 0;
+    if (!gEnabled) { ESPView *v = (ESPView *)gOverlay; if (v.rects.count) { v.rects = [NSMutableArray array]; [v setNeedsDisplay]; } return; }
+    bind_once();
+    if (!cSkeleton) cSkeleton = class_named("PlayerSkeleton");
+    if (!cCamera) cCamera = class_named("Camera");
+    if (!cObject) cObject = class_named("Object");
+    static int once = 0;
+    if (!once) { once = 1; lg(@"unity=%p skel=%p cam=%p obj=%p", gUnity, cSkeleton, cCamera, cObject); }
+    if (!cSkeleton || !cCamera || !d_invoke) return;
+
+    // Camera.main
+    void *mMain = d_class_method(cCamera, "get_main", 0);
+    void *exc = NULL;
+    void *cam = mMain ? d_invoke(mMain, NULL, NULL, &exc) : NULL;
+    if (!cam) return;
+    void *w2s = d_class_method(cCamera, "WorldToScreenPoint", 1);
+    if (!w2s) return;
+
+    // FindObjectsOfType(PlayerSkeleton)
+    void *mFind = d_class_method(cObject, "FindObjectsOfType", 1);
+    if (!mFind || !d_class_type || !d_type_obj) return;
+    void *t = d_type_obj(d_class_type(cSkeleton));
+    if (!t) return;
+    void *args[1] = { t };
+    exc = NULL;
+    void *arr = d_invoke(mFind, NULL, args, &exc);
+    if (exc || !arr || !d_arr_len) return;
+    int n = (int)d_arr_len(arr);
+    if (n <= 0 || n > 64) return;
+    void **el = (void **)((uint8_t *)arr + 0x20);
+
+    CGFloat W = gOverlay.bounds.size.width, H = gOverlay.bounds.size.height;
+    NSMutableArray *rects = [NSMutableArray array];
+    for (int i = 0; i < n; i++) {
+        void *sk = el[i]; if (!sk) continue;
+        void *skCls = d_obj_class ? d_obj_class(sk) : cSkeleton;
+        void *head = inst_field(sk, skCls, "_headBone");
+        if (!head) head = inst_field(sk, skCls, "_body");
+        void *headTr = head;
+        float hp[3];
+        if (!vec_of(headTr, hp)) continue;
+        void *pel = inst_field(sk, skCls, "_pelvisBone");
+        float pp[3];
+        if (!vec_of(pel, pp)) { pp[0]=hp[0]; pp[1]=hp[1]-1.7f; pp[2]=hp[2]; }
+        float hs[2], ps[2];
+        if (!project(cam, w2s, hp, hs)) continue;
+        if (!project(cam, w2s, pp, ps)) continue;
+        if (hs[0] < -W || hs[0] > W*2 || hs[1] < -H || hs[1] > H*2) continue;
+        CGFloat top = hs[1], bot = ps[1];
+        if (bot <= top) continue;
+        CGFloat hgt = bot - top;
+        CGFloat wid = hgt * 0.52f;
+        CGFloat x = hs[0] - wid * 0.5f;
+        CGRect box = CGRectMake(x, top, wid, hgt);
+        [rects addObject:[NSValue valueWithCGRect:box]];
+    }
+    ESPView *ov = (ESPView *)gOverlay;
+    ov.rects = rects;
+    [ov setNeedsDisplay];
+}
+
+void ESPBoxStart(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gOverlay) return;
+        UIWindow *w = nil;
+        for (UIWindow *cw in UIApplication.sharedApplication.windows) { if (!cw.hidden) { w = cw; break; } }
+        if (!w) w = UIApplication.sharedApplication.keyWindow;
+        if (!w) { lg(@"无窗口"); return; }
+        ESPView *v = [[ESPView alloc] initWithFrame:w.bounds];
+        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [w addSubview:v];
+        gOverlay = v;
+        gLink = [CADisplayLink displayLinkWithTarget:[[ESPTicker alloc] init] selector:@selector(tick:)];
+        [gLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        gLink.preferredFramesPerSecond = 60;
+        lg(@"attached %.0fx%.0f", w.bounds.size.width, w.bounds.size.height);
+    });
+}
+
+void ESPBoxStop(void) { gEnabled = 0; }
+void ESPBoxSetEnabled(int on) { gEnabled = on; lg(@"enabled=%d", on); }
+
+__attribute__((constructor))
+static void esp_ctor(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ ESPBoxStart(); });
+}
